@@ -1,5 +1,6 @@
 from simplibs.actions import create_action
 # Outers
+from ...exceptions import SimplibsFileError
 from ...logic.read import read_json
 
 
@@ -7,6 +8,7 @@ ReadJson = create_action(
     read_json,
     main_param="path",
     class_name="ReadJson",
+    exception=SimplibsFileError,
 )
 """Action wrapping `read_json` — reads and parses a JSON file."""
 

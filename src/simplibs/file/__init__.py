@@ -8,7 +8,6 @@ from .logic.operations import (
     copy_file,
     delete_file,
     move_file,
-    rename_file,
 )
 from .logic.read import (
     iter_lines,
@@ -30,6 +29,7 @@ from .logic.write import (
     write_lines,
     write_text,
 )
+from .exceptions import SimplibsFileError
 from .annotations import (
     ByteCount,
     EncodingErrors,
@@ -58,7 +58,6 @@ __all__ = [
     # operations — do something TO a file
     "copy_file",
     "move_file",
-    "rename_file",
     "delete_file",
     "backup_file",
     # inspect — ask a file about itself
@@ -76,6 +75,8 @@ __all__ = [
     "NewlineMode",
     "TextCollection",
     "WriterMode",
+    # exceptions — catch everything this library raises
+    "SimplibsFileError",
 ]
 
 
@@ -102,7 +103,7 @@ Everything from the `logic/` sub-packages (`read`, `write`, `operations`,
 
   Rules and actions are different kinds of thing and should stay visibly
   different at the import line.
-* **Internals** — `_helpers/`, `_validations/` and the `_helpers/` of each domain.
+* **Internals** — the folders whose name starts with an underscore.
 
 ## Why the Annotations ARE Exported
 `EncodingName`, `EncodingErrors`, `NewlineMode`, `HashAlgorithm`, `ByteCount`,
@@ -117,6 +118,13 @@ sub-packages below export by plain imports.
 
 | Component       | Type           | Description                                                     |
 | :-------------- | :------------- | :-------------------------------------------------------------- |
+| `logic`         | Folder         | The functions and the writer class, by domain.                  |
+| `actions`       | Folder         | Actions over the functions; imported on its own.                |
+| `rules`         | Folder         | Rules over files; imported on its own.                          |
+| `annotations`   | Folder         | The validated types.                                            |
+| `exceptions`    | Folder         | The exception class of the library.                             |
+| `_commons`      | Folder         | Checks shared by annotations and rules.                         |
+| `SimplibsFileError` | Exception  | Marks every exception raised by the library.                    |
 | `read_bytes`    | Function       | Reads the full binary content of a file.                        |
 | `read_text`     | Function       | Reads the full text of a file with normalized newlines.         |
 | `read_lines`    | Function       | Reads a file as a list of lines with exact endings.             |
@@ -131,7 +139,6 @@ sub-packages below export by plain imports.
 | `write_json`    | Function       | Serializes a value to JSON and writes it to a file.             |
 | `copy_file`     | Function       | Copies a file preserving permissions and timestamps.            |
 | `move_file`     | Function       | Moves or renames a file (across folders/devices).               |
-| `rename_file`   | Function       | Backward-compatible alias for `move_file`.                      |
 | `delete_file`   | Function       | Deletes a file or symlink (never its target).                   |
 | `backup_file`   | Function       | Creates an atomic backup copy next to the file.                 |
 | `file_size`     | Function       | Measures the size of a regular file in bytes.                   |

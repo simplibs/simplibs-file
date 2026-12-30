@@ -2,9 +2,10 @@ from pathlib import Path
 from typing import Any, Callable
 from simplibs.rules import Rule
 # Outers
-from ..annotations._helpers import is_byte_count, is_text_encoding
+from .._commons import is_byte_count, is_text_encoding
 # Inners
-from ._helpers import FilePartIs, read_file_head
+from ._base_class import FilePartIs
+from ._tools import read_file_head
 from ._validations import raise_rule_param_invalid_error
 
 

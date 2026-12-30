@@ -3,11 +3,14 @@ import os
 import stat
 from pathlib import Path
 import pytest
-from simplibs.exception import AccessError, StateError
+from simplibs.exception import AccessError, StateError, AlreadyExistsError
+from simplibs.file import SimplibsFileError
 from simplibs.file.logic.safe_writer import SafeFileWriter
 
 # The package re-exports the class under the module's own name — fetch the real module for patching
 MODULE = importlib.import_module("simplibs.file.logic.safe_writer.SafeFileWriter")
+ENTER = importlib.import_module("simplibs.file.logic.safe_writer._methods.enter_writer")
+EXIT = importlib.import_module("simplibs.file.logic.safe_writer._methods.exit_writer")
 
 
 def _drafts(folder: Path) -> list[Path]:
@@ -367,7 +370,6 @@ def test_safe_file_writer_uses_the_requested_encoding(tmp_path: Path) -> None:
 
 
 def test_safe_file_writer_errors_replace_writes_a_substitute(tmp_path: Path) -> None:
-    """errors="replace" writes a substitute instead of failing."""
     target = tmp_path / "out.txt"
 
     with SafeFileWriter(target, encoding="ascii", errors="replace") as handle:
@@ -420,7 +422,7 @@ def test_safe_file_writer_draft_create_failure_is_access_error(tmp_path: Path, m
     def refusing_create_draft(target_path, *, append):
         raise PermissionError("denied")
 
-    monkeypatch.setattr(MODULE, "create_draft", refusing_create_draft)
+    monkeypatch.setattr(ENTER, "create_draft", refusing_create_draft)
 
     with pytest.raises(AccessError) as info:
         with SafeFileWriter(target) as handle:
@@ -459,7 +461,7 @@ def test_safe_file_writer_close_failure_is_access_error(tmp_path: Path, monkeypa
     """A full disk shows up at close: the data never fully arrived, so the draft is discarded and reported."""
     target = tmp_path / "out.txt"
     target.write_text("old", encoding="utf-8")
-    monkeypatch.setattr(SafeFileWriter, "_open_draft", lambda self: _FailingHandle())
+    monkeypatch.setattr(SafeFileWriter, "_open_draft", lambda self, draft_path: _FailingHandle())
 
     with pytest.raises(AccessError) as info:
         with SafeFileWriter(target, mode=mode) as handle:
@@ -475,7 +477,7 @@ def test_safe_file_writer_close_failure_does_not_mask_the_error_of_the_block(tmp
     """The old __exit__ let the close error hide the real one; now the block's exception wins."""
     target = tmp_path / "out.txt"
     target.write_text("old", encoding="utf-8")
-    monkeypatch.setattr(SafeFileWriter, "_open_draft", lambda self: _FailingHandle())
+    monkeypatch.setattr(SafeFileWriter, "_open_draft", lambda self, draft_path: _FailingHandle())
 
     with pytest.raises(ValueError, match="real problem"):
         with SafeFileWriter(target) as handle:
@@ -494,7 +496,7 @@ def test_safe_file_writer_commit_failure_is_access_error(tmp_path: Path, monkeyp
     def refusing_commit(draft_path, target_path, **kwargs):
         raise PermissionError("locked")
 
-    monkeypatch.setattr(MODULE, "commit_draft", refusing_commit)
+    monkeypatch.setattr(EXIT, "commit_draft", refusing_commit)
 
     with pytest.raises(AccessError) as info:
         with SafeFileWriter(target) as handle:
@@ -509,17 +511,93 @@ def test_safe_file_writer_commit_failure_is_access_error(tmp_path: Path, monkeyp
 @pytest.mark.parametrize("sync", [False, True])
 def test_safe_file_writer_forwards_sync_to_the_commit(tmp_path: Path, monkeypatch, sync) -> None:
     """The durability flag reaches commit_draft."""
-    original_commit = MODULE.commit_draft
+    original_commit = EXIT.commit_draft
     received: list[bool] = []
 
     def recording_commit(draft_path, target_path, **kwargs):
         received.append(kwargs["sync"])
         original_commit(draft_path, target_path, **kwargs)
 
-    monkeypatch.setattr(MODULE, "commit_draft", recording_commit)
+    monkeypatch.setattr(EXIT, "commit_draft", recording_commit)
     target = tmp_path / "out.txt"
 
     with SafeFileWriter(target, sync=sync) as handle:
         handle.write("x")
 
     assert received == [sync]
+
+
+def test_safe_writer_refuses_a_nested_entry(tmp_path: Path) -> None:
+    """A second draft would orphan the first."""
+    target = tmp_path / "a.txt"
+    writer = SafeFileWriter(target)
+
+    with pytest.raises(StateError):
+        with writer:
+            with writer:
+                pass
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_safe_writer_overwrite_false_refuses_an_existing_target_on_entry(tmp_path: Path) -> None:
+    target = tmp_path / "a.txt"
+    target.write_text("old", encoding="utf-8")
+
+    with pytest.raises(AlreadyExistsError):
+        with SafeFileWriter(target, overwrite=False):
+            pass
+
+    assert target.read_text(encoding="utf-8") == "old"
+
+
+def test_safe_writer_overwrite_false_refuses_a_target_created_inside_the_block(tmp_path: Path) -> None:
+    target = tmp_path / "a.txt"
+
+    with pytest.raises(AlreadyExistsError):
+        with SafeFileWriter(target, overwrite=False) as handle:
+            handle.write("mine")
+            target.write_text("theirs", encoding="utf-8")
+
+    assert target.read_text(encoding="utf-8") == "theirs"
+    assert [item.name for item in tmp_path.iterdir()] == ["a.txt"]
+
+
+def test_safe_writer_overwrite_false_is_ignored_when_appending(tmp_path: Path) -> None:
+    target = tmp_path / "a.txt"
+    target.write_text("old", encoding="utf-8")
+
+    with SafeFileWriter(target, mode="a", overwrite=False) as handle:
+        handle.write("+new")
+
+    assert target.read_text(encoding="utf-8") == "old+new"
+
+
+@pytest.mark.posix_only("permission bits")
+def test_safe_writer_draft_of_a_protected_file_is_private(tmp_path: Path) -> None:
+    target = tmp_path / "secret"
+    target.write_text("old", encoding="utf-8")
+    target.chmod(0o600)
+
+    with SafeFileWriter(target) as handle:
+        handle.write("new")
+        draft = next(tmp_path.glob(".*.draft"))
+        assert draft.stat().st_mode & 0o077 == 0
+
+
+def test_safe_writer_sync_on_a_read_only_target_behaves_like_without_sync(tmp_path: Path) -> None:
+    """Flushing happens before the read-only permissions reach the draft (POSIX allows the swap)."""
+    target = tmp_path / "a.txt"
+    target.write_text("old", encoding="utf-8")
+    target.chmod(0o444)
+    try:
+        if os.name == "nt":
+            with pytest.raises(AccessError):
+                with SafeFileWriter(target, sync=True) as handle:
+                    handle.write("new")
+        else:
+            with SafeFileWriter(target, sync=True) as handle:
+                handle.write("new")
+            assert target.read_text(encoding="utf-8") == "new"
+    finally:
+        target.chmod(0o644)

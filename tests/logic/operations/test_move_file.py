@@ -9,7 +9,7 @@ from simplibs.exception import AccessError, AlreadyExistsError, NotFoundError, P
 from simplibs.file.logic.operations import move_file
 
 MODULE = importlib.import_module("simplibs.file.logic.operations.move_file")
-ACROSS = importlib.import_module("simplibs.file.logic.operations._helpers.move_across_devices")
+ACROSS = importlib.import_module("simplibs.file.logic.operations._tools.move_across_devices")
 
 
 def _file(path: Path, data: bytes = b"content") -> Path:
@@ -79,9 +79,16 @@ def test_move_file_keeps_the_modification_time(tmp_path: Path) -> None:
     assert int((tmp_path / "b.txt").stat().st_mtime) == 1_600_000_000
 
 
-def test_move_file_has_no_sync_parameter() -> None:
-    """A same-device rename has no data to flush; the parameter would promise more than it can keep."""
-    assert "sync" not in inspect.signature(move_file).parameters
+@pytest.mark.parametrize("sync, expected", [(False, []), (True, ["file", "folder", "folder"])])
+def test_move_file_sync_flushes_the_data_and_both_folders(tmp_path: Path, monkeypatch, sync, expected) -> None:
+    """Flushing is opt-in for a move within one device."""
+    events: list[str] = []
+    monkeypatch.setattr(MODULE, "sync_file", lambda path: events.append("file"))
+    monkeypatch.setattr(MODULE, "sync_folder", lambda path: events.append("folder"))
+
+    move_file(_file(tmp_path / "a.bin"), tmp_path / "b.bin", sync=sync)
+
+    assert events == expected
 
 
 # ----------------------------------------------------------------------
@@ -163,7 +170,6 @@ def test_move_file_unreadable_source_entry_is_an_access_error(tmp_path: Path, mo
 
 
 def test_move_file_missing_source_raises_not_found(tmp_path: Path) -> None:
-    """A missing source is NotFoundError."""
     with pytest.raises(NotFoundError) as info:
         move_file(tmp_path / "missing.txt", tmp_path / "b.txt")
 

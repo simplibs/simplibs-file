@@ -1,13 +1,14 @@
 from simplibs.path import PathLike, normalize_path
 from simplibs.validate import validate_call
 # Outers
+from ...exceptions import SimplibsFileError
 from ...annotations import EncodingErrors, EncodingName
 # Inners
 from .read_bytes import read_bytes
-from ._helpers import decode_bytes
+from ._tools import decode_bytes
 
 
-@validate_call
+@validate_call(exception=SimplibsFileError)
 def read_text(
     path: PathLike,
     *,

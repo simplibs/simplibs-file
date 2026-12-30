@@ -2,13 +2,14 @@ from pathlib import Path
 from simplibs.path import PathLike, normalize_path
 from simplibs.validate import validate_call
 # Outers
+from ...exceptions import SimplibsFileError
 from ...annotations import EncodingErrors, EncodingName, NewlineMode
 # Inners
 from .write_bytes import write_bytes
-from ._helpers import encode_text
+from ._tools import encode_text
 
 
-@validate_call
+@validate_call(exception=SimplibsFileError)
 def write_text(
     path: PathLike,
     text: str,
@@ -57,12 +58,10 @@ _DESIGN_NOTES = """
 # write_text — Encode, Then Write
 
 ## Purpose
-The text face of `write_bytes`. Three old defects are gone because of the
-"encode first" order:
-* `Path.write_text` truncated the file BEFORE encoding, so a `UnicodeEncodeError`
-  left a truncated file;
-* `UnicodeEncodeError` is a `ValueError`, so the old `except OSError` never saw it;
-* the platform decided the line ending (`\\r\\n` on Windows).
+The text face of `write_bytes`. Encoding comes first, because:
+* `Path.write_text` truncates the file BEFORE encoding, so a `UnicodeEncodeError`
+  leaves a truncated file;
+* the line ending is chosen by the caller, not by the platform.
 
 ## Defaults
 `utf-8` without BOM, `"\\n"` line endings. Anything else is an explicit choice.

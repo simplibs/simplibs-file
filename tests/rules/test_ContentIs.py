@@ -1,7 +1,9 @@
+from simplibs.rules import SimplibsRulesError
 from pathlib import Path
 import pytest
 from simplibs.exception import ParamError, ValidationError
 from simplibs.exception.testing import assert_exception_function, Kwargs
+from simplibs.file import SimplibsFileError
 from simplibs.file.rules import ContentIs
 from simplibs.path.logic.scanners import collect_paths
 from simplibs.path.rules import IsFile
@@ -77,21 +79,21 @@ def test_content_is_parameters_after_the_rule_are_keyword_only() -> None:
 def test_content_is_rejects_an_invalid_encoding(bad) -> None:
     with pytest.raises(ParamError) as info:
         ContentIs(StartsWith("x"), encoding=bad)
-    assert info.value.exception is ValueError
+    assert info.value.exception == (SimplibsFileError, ValueError)
 
 
 @pytest.mark.parametrize("bad", [0, -1, True, "x", 1.5, None])
 def test_content_is_rejects_an_invalid_max_bytes(bad) -> None:
     with pytest.raises(ParamError) as info:
         ContentIs(StartsWith("x"), max_bytes=bad)
-    assert info.value.exception is ValueError
+    assert info.value.exception == (SimplibsFileError, ValueError)
 
 
 @pytest.mark.parametrize("bad", ["StartsWith", None, 5, []])
 def test_content_is_rejects_a_non_callable_operand_as_a_type_error(bad) -> None:
     with pytest.raises(ParamError) as info:
         ContentIs(bad)
-    assert info.value.exception is TypeError
+    assert info.value.exception == (SimplibsFileError, TypeError)
 
 
 def test_content_is_sees_only_the_beginning_of_the_file(tmp_path) -> None:
@@ -196,7 +198,7 @@ def test_content_is_card_is_the_wrapped_rules_own_for_the_content(subtests, tmp_
         value="hello",
         expected="string starting with '#!'",
         problem="Value 'hello' does not start with '#!'.",
-        exception=ValueError,
+        exception=(SimplibsRulesError, ValueError),
         verbose=False,
     )
 
@@ -219,7 +221,7 @@ def test_content_is_card_for_a_file_that_cannot_be_decoded(subtests, tmp_path) -
             "(it is missing, is not a regular file, is unreadable, or does not decode)."
         ),
         how_to_fix="Provide a path to an existing, readable file.",
-        exception=ValueError,
+        exception=(SimplibsFileError, ValueError),
         verbose=False,
     )
 
@@ -235,7 +237,7 @@ def test_content_is_card_for_a_non_path(subtests) -> None:
         value=5,
         problem="Value 5 of type 'int' is not a string or Path.",
         how_to_fix="Provide a path as a str or a Path object.",
-        exception=TypeError,
+        exception=(SimplibsFileError, TypeError),
         verbose=False,
     )
 
@@ -249,6 +251,6 @@ def test_content_is_card_for_a_blank_string(subtests) -> None:
         error_name="FILE_CONTENT_IS_ERROR",
         value="",
         problem="Value '' cannot be used as a path (it is blank or contains a null byte).",
-        exception=ValueError,
+        exception=(SimplibsFileError, ValueError),
         verbose=False,
     )

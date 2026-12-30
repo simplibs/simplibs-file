@@ -13,7 +13,6 @@ def _write(path: Path, data: bytes) -> Path:
 # ----------------------------------------------------------------------
 
 def test_is_text_file_utf8_text_is_text(tmp_path: Path) -> None:
-    """Plain UTF-8 text is text."""
     file = _write(tmp_path / "a.txt", "Hello, žluťoučký kůň\n".encode("utf-8"))
 
     assert is_text_file(file) is True
@@ -34,7 +33,6 @@ def test_is_text_file_accepts_string_path(tmp_path: Path) -> None:
 
 
 def test_is_text_file_follows_symlink(tmp_path: Path, symlink_or_skip) -> None:
-    """A symlink to a text file is text."""
     real = _write(tmp_path / "real.txt", b"hello")
     link = tmp_path / "link.txt"
     symlink_or_skip(link, real)
@@ -128,7 +126,6 @@ def test_is_text_file_missing_path_is_false(tmp_path: Path) -> None:
 
 
 def test_is_text_file_directory_is_false(tmp_path: Path) -> None:
-    """A directory is not a text file."""
     assert is_text_file(tmp_path) is False
 
 
@@ -157,3 +154,10 @@ def test_is_text_file_validate_call_bypass_switch_is_accepted(tmp_path: Path) ->
 
     assert is_text_file(file, _validate_call=False) is True
     assert is_text_file(file, _validate_call=True) is True
+
+
+def test_is_text_file_utf16_without_a_bom_is_false(tmp_path: Path) -> None:
+    file = tmp_path / "a.bin"
+    file.write_bytes(b"ab" * 10)
+
+    assert is_text_file(file, encoding="utf-16") is False

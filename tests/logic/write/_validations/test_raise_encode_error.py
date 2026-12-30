@@ -4,6 +4,7 @@ import pytest
 
 from simplibs.exception.testing import assert_exception_function
 from simplibs.exception import ConversionError
+from simplibs.file import SimplibsFileError
 from simplibs.file.logic.write._validations import raise_encode_error
 
 
@@ -51,7 +52,7 @@ def test_raise_encode_error_contract(subtests, data, encoding, path) -> None:
             "Use a wider encoding such as 'utf-8'.",
             "Use errors='replace' or 'backslashreplace' to write a substitute instead of failing.",
         ),
-        exception=UnicodeEncodeError,
+        exception=(SimplibsFileError, caught_exc),
         verbose=False,
     )
 

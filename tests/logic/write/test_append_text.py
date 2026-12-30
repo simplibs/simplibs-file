@@ -137,7 +137,6 @@ def test_append_text_unencodable_character_keeps_the_file_untouched(tmp_path: Pa
 
 
 def test_append_text_unencodable_character_does_not_create_the_file(tmp_path: Path) -> None:
-    """No file appears."""
     target = tmp_path / "log.txt"
 
     with pytest.raises(ConversionError):
@@ -147,7 +146,6 @@ def test_append_text_unencodable_character_does_not_create_the_file(tmp_path: Pa
 
 
 def test_append_text_directory_at_target_is_a_state_error(tmp_path: Path) -> None:
-    """A directory cannot be appended to."""
     with pytest.raises(StateError) as info:
         append_text(tmp_path, "x")
 

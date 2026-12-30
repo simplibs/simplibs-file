@@ -3,6 +3,7 @@ import math
 from pathlib import Path
 import pytest
 from simplibs.exception import ConversionError, NotFoundError, StateError
+from simplibs.file.exceptions import SimplibsFileError
 from simplibs.file.logic.read import read_json
 from simplibs.file.logic.write import write_json
 
@@ -54,11 +55,30 @@ def test_read_json_uses_the_given_encoding(tmp_path: Path) -> None:
     assert read_json(file, encoding="cp1250") == {"město": "Plzeň"}
 
 
-def test_read_json_accepts_nan_like_the_standard_library(tmp_path: Path) -> None:
-    """`json.loads` accepts NaN; the reader does not tighten that."""
+@pytest.mark.parametrize("data", [b"[NaN]", b"[Infinity]", b"[-Infinity]"])
+def test_read_json_refuses_non_standard_constants_by_default(tmp_path: Path, data) -> None:
+    """Symmetric with `write_json`."""
+    with pytest.raises(ConversionError):
+        read_json(_write(tmp_path / "a.json", data))
+
+
+def test_read_json_accepts_nan_when_asked(tmp_path: Path) -> None:
+    """The standard library's behaviour is one argument away."""
     file = _write(tmp_path / "a.json", b"[NaN]")
 
-    assert math.isnan(read_json(file)[0])
+    assert math.isnan(read_json(file, allow_nan=True)[0])
+
+
+@pytest.mark.parametrize("data, original", [
+    (b"[" * 100_000 + b"]" * 100_000, RecursionError),
+    (b"1" * 5_000, ValueError),
+], ids=["too-deeply-nested", "too-long-number"])
+def test_read_json_reports_unconvertible_values_as_cards(tmp_path: Path, data, original) -> None:
+    """No bare exception escapes, and the original type still catches it."""
+    with pytest.raises(ConversionError) as info:
+        read_json(_write(tmp_path / "a.json", data))
+
+    assert isinstance(info.value, original)
 
 
 def test_read_json_accepts_string_path(tmp_path: Path) -> None:
@@ -83,7 +103,6 @@ def test_read_json_round_trip_with_write_json(tmp_path: Path) -> None:
 # ----------------------------------------------------------------------
 
 def test_read_json_empty_file_is_a_json_card(tmp_path: Path) -> None:
-    """An empty file is not valid JSON."""
     file = _write(tmp_path / "a.json", b"")
 
     with pytest.raises(ConversionError) as info:
@@ -139,8 +158,30 @@ def test_read_json_directory_is_a_state_error(tmp_path: Path) -> None:
 
 
 def test_read_json_missing_file_raises_not_found(tmp_path: Path) -> None:
-    """A missing file is NotFoundError."""
     with pytest.raises(NotFoundError) as info:
         read_json(tmp_path / "missing.json")
 
     assert info.value.error_name == "FILE_READ_NOT_FOUND"
+
+
+@pytest.mark.parametrize("text", ['{"a": 1, "a": 2}', '{"x": [{"a": 1, "a": 2}]}'], ids=["root", "nested"])
+def test_read_json_rejects_duplicate_keys_on_request(tmp_path: Path, text: str) -> None:
+    """A repeated key is refused at any depth, and `except ValueError` catches it."""
+    target = _write(tmp_path / "data.json", text.encode())
+    with pytest.raises(ConversionError) as caught:
+        read_json(target, reject_duplicate_keys=True)
+    assert isinstance(caught.value, ValueError)
+    assert isinstance(caught.value, SimplibsFileError)
+    assert caught.value.error_name == "FILE_JSON_DUPLICATE_KEY"
+
+
+def test_read_json_keeps_the_last_value_by_default(tmp_path: Path) -> None:
+    """Without the switch the parser behaves as `json.loads` does."""
+    target = _write(tmp_path / "data.json", b'{"a": 1, "a": 2}')
+    assert read_json(target) == {"a": 2}
+
+
+def test_read_json_accepts_the_same_key_in_different_objects(tmp_path: Path) -> None:
+    """Every object is checked on its own."""
+    target = _write(tmp_path / "data.json", b'[{"a": 1}, {"a": 2}]')
+    assert read_json(target, reject_duplicate_keys=True) == [{"a": 1}, {"a": 2}]

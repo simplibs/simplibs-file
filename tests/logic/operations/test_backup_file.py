@@ -222,7 +222,6 @@ def test_backup_file_without_stamp_and_suffix_would_be_the_source_itself(tmp_pat
 
 
 def test_backup_file_missing_source_raises_not_found(tmp_path: Path) -> None:
-    """A missing source is NotFoundError."""
     with pytest.raises(NotFoundError) as info:
         backup_file(tmp_path / "missing.txt")
 
@@ -245,7 +244,7 @@ def test_backup_file_os_failure_is_an_access_error_and_leaves_no_backup(tmp_path
     """A failed copy never leaves something that looks like a real backup."""
     source = _file(tmp_path / "report.txt")
 
-    def failing_copy(src, dst, *, sync=False):
+    def failing_copy(src, dst, *, overwrite=True, sync=False):
         raise PermissionError("denied")
 
     monkeypatch.setattr(MODULE, "copy_atomically", failing_copy)
@@ -264,9 +263,9 @@ def test_backup_file_forwards_sync_to_the_atomic_copy(tmp_path: Path, monkeypatc
     received: list[bool] = []
     original_copy = MODULE.copy_atomically
 
-    def recording_copy(src, dst, *, sync=False):
+    def recording_copy(src, dst, *, overwrite=True, sync=False):
         received.append(sync)
-        original_copy(src, dst, sync=sync)
+        original_copy(src, dst, overwrite=overwrite, sync=sync)
 
     monkeypatch.setattr(MODULE, "copy_atomically", recording_copy)
     source = _file(tmp_path / "report.txt")
@@ -274,3 +273,24 @@ def test_backup_file_forwards_sync_to_the_atomic_copy(tmp_path: Path, monkeypatc
     backup_file(source, sync=sync)
 
     assert received == [sync]
+
+
+def test_backup_file_takes_the_next_name_when_one_appears_mid_way(tmp_path: Path, monkeypatch, fixed_clock) -> None:
+    """A backup created by someone else in the meantime is never replaced."""
+    source = _file(tmp_path / "report.txt")
+    original_copy = MODULE.copy_atomically
+    taken: list[Path] = []
+
+    def racing_copy(src, dst, *, overwrite=True, sync=False):
+        if not taken:
+            dst.write_bytes(b"someone else")
+            taken.append(dst)
+        original_copy(src, dst, overwrite=overwrite, sync=sync)
+
+    monkeypatch.setattr(MODULE, "copy_atomically", racing_copy)
+
+    backup = backup_file(source)
+
+    assert backup != taken[0]
+    assert taken[0].read_bytes() == b"someone else"
+    assert backup.read_bytes() == b"content"

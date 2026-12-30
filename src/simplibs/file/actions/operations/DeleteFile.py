@@ -1,5 +1,6 @@
 from simplibs.actions import create_action
 # Outers
+from ...exceptions import SimplibsFileError
 from ...logic.operations import delete_file
 
 
@@ -7,6 +8,7 @@ DeleteFile = create_action(
     delete_file,
     main_param="path",
     class_name="DeleteFile",
+    exception=SimplibsFileError,
 )
 """Action wrapping `delete_file` — deletes the file or symlink flowing in (the link itself, never its target)."""
 

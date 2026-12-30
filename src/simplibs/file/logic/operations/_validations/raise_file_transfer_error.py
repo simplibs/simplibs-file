@@ -1,6 +1,8 @@
 from pathlib import Path
 from typing import NoReturn
 from simplibs.exception import AccessError
+# Outers
+from ....exceptions import SimplibsFileError
 
 
 def raise_file_transfer_error(
@@ -33,7 +35,7 @@ def raise_file_transfer_error(
             "Make sure no other program is holding either file open.",
             "Verify that the destination storage has free space.",
         ),
-        exception=type(caught_exc),
+        exception=(SimplibsFileError, caught_exc),
     )
 
 

@@ -64,7 +64,6 @@ def test_copy_file_creates_missing_folders(tmp_path: Path) -> None:
 
 
 def test_copy_file_empty_file(tmp_path: Path) -> None:
-    """An empty file is copied as an empty file."""
     source = _file(tmp_path / "source.bin", b"")
 
     copy_file(source, tmp_path / "copy.bin")
@@ -83,7 +82,6 @@ def test_copy_file_large_file(tmp_path: Path) -> None:
 
 
 def test_copy_file_relative_paths_resolve_against_the_working_directory(tmp_path: Path, monkeypatch) -> None:
-    """Relative paths are normalized."""
     _file(tmp_path / "source.bin")
     monkeypatch.chdir(tmp_path)
 
@@ -171,15 +169,17 @@ def test_copy_file_dangling_symlink_destination_creates_the_file_where_the_link_
     assert _drafts(tmp_path) == []
 
 
-def test_copy_file_overwrite_false_check_is_a_fail_fast_message_not_a_lock(tmp_path: Path, monkeypatch) -> None:
-    """Documented: if the file appears after the check, the swap overwrites it."""
+def test_copy_file_overwrite_false_holds_when_the_destination_appears_after_the_check(tmp_path: Path, monkeypatch) -> None:
+    """The draft is published exclusively, so the other file survives."""
     source = _file(tmp_path / "source.bin", b"new")
     destination = _file(tmp_path / "copy.bin", b"someone was faster")
     monkeypatch.setattr(MODULE, "prepare_destination", lambda *args, **kwargs: None)
 
-    copy_file(source, destination)
+    with pytest.raises(AlreadyExistsError):
+        copy_file(source, destination)
 
-    assert destination.read_bytes() == b"new"
+    assert destination.read_bytes() == b"someone was faster"
+    assert _drafts(tmp_path) == []
 
 
 # ----------------------------------------------------------------------
@@ -223,7 +223,6 @@ def test_copy_file_onto_a_hard_link_of_itself_is_refused(tmp_path: Path, hardlin
 
 
 def test_copy_file_missing_source_raises_not_found(tmp_path: Path) -> None:
-    """A missing source is NotFoundError."""
     with pytest.raises(NotFoundError) as info:
         copy_file(tmp_path / "missing.bin", tmp_path / "copy.bin")
 
@@ -248,7 +247,7 @@ def test_copy_file_os_failure_is_an_access_error_and_leaves_the_destination_inta
     source = _file(tmp_path / "source.bin", b"new")
     destination = _file(tmp_path / "copy.bin", b"old")
 
-    def failing_copy(src, dst, *, sync=False):
+    def failing_copy(src, dst, *, overwrite=True, sync=False):
         raise PermissionError("denied")
 
     monkeypatch.setattr(MODULE, "copy_atomically", failing_copy)
@@ -267,9 +266,9 @@ def test_copy_file_forwards_sync_to_the_atomic_copy(tmp_path: Path, monkeypatch,
     received: list[bool] = []
     original_copy = MODULE.copy_atomically
 
-    def recording_copy(src, dst, *, sync=False):
+    def recording_copy(src, dst, *, overwrite=True, sync=False):
         received.append(sync)
-        original_copy(src, dst, sync=sync)
+        original_copy(src, dst, overwrite=overwrite, sync=sync)
 
     monkeypatch.setattr(MODULE, "copy_atomically", recording_copy)
     source = _file(tmp_path / "source.bin")
@@ -277,3 +276,18 @@ def test_copy_file_forwards_sync_to_the_atomic_copy(tmp_path: Path, monkeypatch,
     copy_file(source, tmp_path / "copy.bin", sync=sync)
 
     assert received == [sync]
+
+
+@pytest.mark.parametrize("sync", [False, True])
+def test_copy_file_of_a_read_only_source(tmp_path: Path, sync) -> None:
+    """Flushing happens before the source's read-only permissions are applied."""
+    source = _file(tmp_path / "source.bin")
+    os.chmod(source, stat.S_IREAD)
+    destination = tmp_path / "copy.bin"
+    try:
+        copy_file(source, destination, sync=sync)
+        assert destination.read_bytes() == b"content"
+    finally:
+        os.chmod(source, stat.S_IREAD | stat.S_IWRITE)
+        if destination.exists():
+            os.chmod(destination, stat.S_IREAD | stat.S_IWRITE)

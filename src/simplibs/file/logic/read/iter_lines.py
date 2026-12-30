@@ -2,13 +2,14 @@ from collections.abc import Iterator
 from simplibs.path import PathLike
 from simplibs.validate import validate_call
 # Outers
+from ...exceptions import SimplibsFileError
 from ...annotations import EncodingErrors, EncodingName
-from .._common.helpers import resolve_source_file
+from .._commons import resolve_source_file
 # Inners
-from ._helpers import stream_lines
+from ._tools import stream_lines
 
 
-@validate_call
+@validate_call(exception=SimplibsFileError)
 def iter_lines(
     path: PathLike,
     *,

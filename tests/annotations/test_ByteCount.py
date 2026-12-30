@@ -3,7 +3,7 @@ import pytest
 from simplibs.rules import IsTyping
 from simplibs.validate.testing import assert_type_contract
 from simplibs.file.annotations import ByteCount
-from simplibs.file.annotations._helpers import is_byte_count
+from simplibs.file._commons import is_byte_count
 
 
 @pytest.mark.parametrize("value", [1, 2, 8192, 1_048_576])

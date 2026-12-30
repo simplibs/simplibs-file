@@ -1,6 +1,6 @@
 from typing import Annotated
-# Inners
-from ._helpers import is_text_encoding
+# Outers
+from .._commons import is_text_encoding
 
 
 EncodingName = Annotated[str, is_text_encoding]

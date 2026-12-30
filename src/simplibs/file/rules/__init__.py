@@ -27,7 +27,7 @@ about a PATH (`IsFile`, `HasSuffix`, `NameIs`...) live in `simplibs.path.rules`.
 exactly like `simplibs.path.rules`.
 
 ## The Two Lenses
-`SizeIs` and `ContentIs` derive from `FilePartIs` (in `_helpers/`), the file-side
+`SizeIs` and `ContentIs` derive from `FilePartIs` (in `_base_class/`), the file-side
 sibling of `simplibs-path`'s `PathPartIs`.
 
 ## Internal Components Registry
@@ -37,4 +37,7 @@ sibling of `simplibs-path`'s `PathPartIs`.
 | `ContentIs` | Class    | Rule to judge the beginning of a file's text with another rule. |
 | `IsTextFile`| Class    | Rule ensuring a path is a readable file with a text-like start. |
 | `SizeIs`    | Class    | Rule to judge the size of a file in bytes with another rule.    |
+| `_base_class` | Folder | The base of the two lenses.                                     |
+| `_tools`    | Folder   | The reading steps of the lenses.                                |
+| `_validations` | Folder | Raisers of the rules.                                           |
 """

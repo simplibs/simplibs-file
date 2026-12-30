@@ -1,5 +1,6 @@
 from simplibs.actions import create_action
 # Outers
+from ...exceptions import SimplibsFileError
 from ...logic.write import write_json
 
 
@@ -7,6 +8,7 @@ WriteJson = create_action(
     write_json,
     main_param="data",
     class_name="WriteJson",
+    exception=SimplibsFileError,
 )
 """Action wrapping `write_json` — serializes the value flowing in to JSON and writes it to the configured `path`."""
 

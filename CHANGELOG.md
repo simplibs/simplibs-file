@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.0.0] - 2026-12-30
+
+The first stable release: the public API is now covered by Semantic Versioning.
+
+### ⚠️ Breaking
+
+* `rename_file` and the `RenameFile` action are removed — use `move_file` / `MoveFile`
+* `read_json` refuses `NaN`, `Infinity` and `-Infinity`; pass `allow_nan=True` to accept them
+* The minimum versions of the simplibs dependencies are raised (`path` 1.0.0, `exception` 1.5.1,
+  `rules` 1.2.0, `validate` 1.3.1, `actions` 1.2.0)
+
+### ✨ Added
+
+* `read_json` / `ReadJson` accept `reject_duplicate_keys=True`: a repeated key in a JSON object
+  is refused (`FILE_JSON_DUPLICATE_KEY`) instead of the last value silently winning
+* `SimplibsFileError` — every error card of the library and every refusal of its functions and
+  actions can be caught by it
+* A wrapped OS, decoding or JSON error is now the `__cause__` of the card
+* `move_file(..., sync=False)`; a move to another device is now always flushed
+* `write_json(..., errors="strict")`
+* `SafeFileWriter(..., overwrite=True)`
+* `read_json(..., allow_nan=False)`
+
+### 🔒 Changed
+
+* `overwrite=False` of the writers and `copy_file`, and the name taken by `backup_file`, can no
+  longer be lost to a file created in the meantime
+* A draft that replaces an existing file, or holds a copy, is readable by its owner only until committed
+
+### 🐛 Fixed
+
+* `delete_file(force=True)` no longer changes a file's mode outside Windows, and restores it on
+  Windows when the deletion fails
+* `sync=True` no longer fails for a read-only source or target (on POSIX)
+* `read_json` reports too deep nesting and too long numbers as `ConversionError`
+* UTF-16 text without a BOM no longer leaks a bare `UnicodeError`
+* A text the `idna` codec cannot encode is a card too, not a bare `UnicodeError`
+* Entering an active `SafeFileWriter` raises `StateError` instead of orphaning a draft
+* `write_bytes` and `append_bytes` accept a non-contiguous `memoryview`
+
+---
+
 ## [0.1.0] - 2026-10-17
 
 ### ✨ Added

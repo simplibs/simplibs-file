@@ -63,10 +63,10 @@ appenders to **`use_draft=False`**, because a safe append has to copy the whole 
 a draft first, and the cost would grow with every call (appending a log line to a 1 GB file would
 copy 1 GB).
 
-**`overwrite=False` and a race.** With a draft, the existence check is a **fail-fast message**, not
-a guarantee: `os.replace` overwrites silently if the file appears in the last millisecond. The
-in-place mode is exact — it opens the file in exclusive mode (`"xb"`). The same holds for
-`overwrite=False` everywhere else in the library.
+**`overwrite=False` is a guarantee** in both modes: a draft is published exclusively, and the
+in-place mode opens the file with `"xb"`. A file created by another process in the meantime raises
+`AlreadyExistsError` instead of being replaced. Only a filesystem without hard links (some
+network and FAT drives) falls back to a last-moment check.
 
 ## A note on line endings and BOM
 
@@ -143,22 +143,38 @@ write_bytes("out/key.bin", secret, sync=True)              # survives a power lo
 **Under the hood:**
 
 ```python
-@validate_call
-def write_bytes(path, data, *, overwrite=True, use_draft=True, sync=False) -> Path:
-    target = prepare_write_target(path, "write", overwrite=overwrite)   # normalize, refuse a directory, make the folder
+@validate_call(exception=SimplibsFileError)
+def write_bytes(
+    path: PathLike,
+    data: bytes | bytearray | memoryview,
+    *,
+    overwrite: bool = True,
+    use_draft: bool = True,
+    sync: bool = False,
+) -> Path:
+    # 1. Normalize, refuse a directory, honour overwrite, create the folder
+    target = prepare_write_target(path, "write", overwrite=overwrite)
 
-    # safe path — draft and swap
+    # A view with gaps (e.g. `view[::2]`) cannot be written directly
+    if isinstance(data, memoryview) and not data.c_contiguous:
+        data = data.tobytes()
+
+    # 2. Safe path — draft and swap
     if use_draft:
         try:
-            with SafeFileWriter(target, mode="wb", sync=sync) as handle:
+            with SafeFileWriter(target, mode="wb", overwrite=overwrite, sync=sync, _validate_call=False) as handle:
                 handle.write(data)
-        except SimpleException:                  # a card the writer already built passes through untouched
+
+        # 2.1 A card the writer already built passes through untouched
+        except SimpleException:
             raise
-        except OSError as caught_exc:            # a raw OS failure while writing into the draft
+
+        # 2.2 A raw OS failure while writing into the draft
+        except OSError as caught_exc:
             raise_file_access_error(target, "write", caught_exc)
         return target
 
-    # direct path — exclusive mode closes the check-then-write gap when overwriting is forbidden
+    # 3. Direct path — exclusive mode closes the check-then-write gap when overwriting is forbidden
     try:
         with target.open("wb" if overwrite else "xb") as handle:
             handle.write(data)
@@ -170,6 +186,7 @@ def write_bytes(path, data, *, overwrite=True, use_draft=True, sync=False) -> Pa
     except OSError as caught_exc:
         raise_file_access_error(target, "write", caught_exc)
 
+    # 4. Return the normalized path
     return target
 ```
 
@@ -219,22 +236,37 @@ append_bytes("out/empty.bin", b"")                          # creates an empty f
 **Under the hood:**
 
 ```python
-@validate_call
-def append_bytes(path, data, *, use_draft=False, sync=False) -> Path:
-    target = prepare_write_target(path, "append")        # appending never conflicts with an existing file
+@validate_call(exception=SimplibsFileError)
+def append_bytes(
+    path: PathLike,
+    data: bytes | bytearray | memoryview,
+    *,
+    use_draft: bool = False,
+    sync: bool = False,
+) -> Path:
+    # 1. Normalize, refuse a directory, create the folder (appending never conflicts with an existing file)
+    target = prepare_write_target(path, "append")
 
-    # safe path — the draft starts as a copy of the existing content
+    # A view with gaps (e.g. `view[::2]`) cannot be written directly
+    if isinstance(data, memoryview) and not data.c_contiguous:
+        data = data.tobytes()
+
+    # 2. Safe path — the draft starts as a copy of the existing content
     if use_draft:
         try:
-            with SafeFileWriter(target, mode="ab", sync=sync) as handle:
+            with SafeFileWriter(target, mode="ab", sync=sync, _validate_call=False) as handle:
                 handle.write(data)
+
+        # 2.1 A card the writer already built passes through untouched
         except SimpleException:
             raise
+
+        # 2.2 A raw OS failure while writing into the draft
         except OSError as caught_exc:
             raise_file_access_error(target, "append", caught_exc)
         return target
 
-    # direct path — a plain append
+    # 3. Direct path — a plain append
     try:
         with target.open("ab") as handle:
             handle.write(data)
@@ -244,6 +276,7 @@ def append_bytes(path, data, *, use_draft=False, sync=False) -> Path:
     except OSError as caught_exc:
         raise_file_access_error(target, "append", caught_exc)
 
+    # 4. Return the normalized path
     return target
 ```
 
@@ -294,13 +327,25 @@ write_text("out/bom.txt", "a", encoding="utf-8-sig")        # file starts with t
 **Under the hood:**
 
 ```python
-@validate_call
-def write_text(path, text, *, encoding="utf-8", errors="strict", newline="\n",
-               overwrite=True, use_draft=True, sync=False) -> Path:
-    target = normalize_path(path)                       # once — the encoder needs the path for its failure card
+@validate_call(exception=SimplibsFileError)
+def write_text(
+    path: PathLike,
+    text: str,
+    *,
+    encoding: EncodingName = "utf-8",
+    errors: EncodingErrors = "strict",
+    newline: NewlineMode = "\n",
+    overwrite: bool = True,
+    use_draft: bool = True,
+    sync: bool = False,
+) -> Path:
+    # 1. Normalize once — the encoder needs the path for its failure card
+    target = normalize_path(path)
 
-    data = encode_text(text, target, encoding=encoding, errors=errors, newline=newline)   # may fail — disk untouched
+    # 2. Encode in memory; the file is untouched if this fails
+    data = encode_text(text, target, encoding=encoding, errors=errors, newline=newline)
 
+    # 3. Hand the bytes to the core writer
     return write_bytes(target, data, overwrite=overwrite, use_draft=use_draft, sync=sync)
 ```
 
@@ -348,15 +393,27 @@ append_text("out/t.txt", "b", encoding="utf-8-sig")         # exactly ONE BOM, a
 **Under the hood:**
 
 ```python
-@validate_call
-def append_text(path, text, *, encoding="utf-8", errors="strict", newline="\n",
-                use_draft=False, sync=False) -> Path:
+@validate_call(exception=SimplibsFileError)
+def append_text(
+    path: PathLike,
+    text: str,
+    *,
+    encoding: EncodingName = "utf-8",
+    errors: EncodingErrors = "strict",
+    newline: NewlineMode = "\n",
+    use_draft: bool = False,
+    sync: bool = False,
+) -> Path:
+    # 1. Normalize once — the encoder needs the path for its failure card
     target = normalize_path(path)
 
-    data = encode_text(text, target, encoding=encoding, errors=errors, newline=newline)   # the file is untouched if this fails
+    # 2. Encode in memory; the file is untouched if this fails
+    data = encode_text(text, target, encoding=encoding, errors=errors, newline=newline)
 
-    data = drop_redundant_bom(data, target, encoding)       # a BOM belongs at the start of a file, never in the middle
+    # 3. A BOM belongs at the start of a file, never in the middle
+    data = drop_redundant_bom(data, target, encoding)
 
+    # 4. Hand the bytes to the core appender
     return append_bytes(target, data, use_draft=use_draft, sync=sync)
 ```
 
@@ -407,19 +464,43 @@ write_lines("out/copy.txt", read_lines("src.txt"))               # reproduces a 
 **Under the hood:**
 
 ```python
-text = "\n".join(lines)                    # joined with "\n" — write_text translates it to the chosen ending
+@validate_call(exception=SimplibsFileError)
+def write_lines(
+    path: PathLike,
+    lines: TextCollection,
+    *,
+    encoding: EncodingName = "utf-8",
+    errors: EncodingErrors = "strict",
+    newline: NewlineMode = "\n",
+    trailing_newline: bool = True,
+    overwrite: bool = True,
+    use_draft: bool = True,
+    sync: bool = False,
+) -> Path:
+    # 1. Join the lines with "\n" — `write_text` translates it to the chosen line ending
+    text = "\n".join(lines)
 
-if trailing_newline and lines:             # never turn an empty collection into a lone newline
-    text += "\n"
+    # 2. Terminate the last line, but never turn an empty collection into a lone newline
+    if trailing_newline and lines:
+        text += "\n"
 
-return write_text(path, text, encoding=encoding, errors=errors, newline=newline,
-                  overwrite=overwrite, use_draft=use_draft, sync=sync)
+    # 3. Write it
+    return write_text(
+        path,
+        text,
+        encoding=encoding,
+        errors=errors,
+        newline=newline,
+        overwrite=overwrite,
+        use_draft=use_draft,
+        sync=sync,
+    )
 ```
 
 **Lines carry no line ending.** An item that already ends with `"\n"` is written as it is, so the
 file gets an empty line after it; an item containing `"\n"` becomes more than one line. Items from
 `read_lines(keep_ends=True)` belong in `write_text("".join(...))` instead. It takes a
-[`TextCollection`](README_FILE_ANNOTATIONS.md#textcollection), not an `Iterable`: the lines are used twice
+[`TextCollection`](../README_FILE_ANNOTATIONS.md#textcollection), not an `Iterable`: the lines are used twice
 (the join and the emptiness test), and `@validate_call` must be able to inspect them without consuming a
 generator. A bare string is refused too — `"abc"` would otherwise become three lines.
 
@@ -464,13 +545,38 @@ write_aggregated("out/empty.txt", [], trailing_newline=True)          # file: ''
 **Under the hood:**
 
 ```python
-text = separator.join(parts)
+@validate_call(exception=SimplibsFileError)
+def write_aggregated(
+    path: PathLike,
+    parts: TextCollection,
+    *,
+    separator: str = "\n",
+    encoding: EncodingName = "utf-8",
+    errors: EncodingErrors = "strict",
+    newline: NewlineMode = "\n",
+    trailing_newline: bool = False,
+    overwrite: bool = True,
+    use_draft: bool = True,
+    sync: bool = False,
+) -> Path:
+    # 1. Join the fragments
+    text = separator.join(parts)
 
-if trailing_newline and parts:  # an empty collection stays an empty file
-    text += "\n"
+    # 2. Optionally terminate the last one (an empty collection stays an empty file)
+    if trailing_newline and parts:
+        text += "\n"
 
-return write_text(path, text, encoding=encoding, errors=errors, newline=newline,
-                  overwrite=overwrite, use_draft=use_draft, sync=sync)
+    # 3. Write it
+    return write_text(
+        path,
+        text,
+        encoding=encoding,
+        errors=errors,
+        newline=newline,
+        overwrite=overwrite,
+        use_draft=use_draft,
+        sync=sync,
+    )
 ```
 
 Versus [`write_lines`](#write_lines): `write_lines` writes **one line per item** with line endings
@@ -501,7 +607,8 @@ Serializes a value to JSON and writes it to a file — the JSON face of [`write_
   serialize, like `json.dumps(default=...)`.
 * `trailing_newline` (*bool*, keyword-only, default `True`): The file ends with a line ending.
 * `encoding` (*EncodingName*, default `"utf-8"`), `newline` (*NewlineMode*, default `"\n"`),
-  `overwrite`, `use_draft`, `sync`: As for `write_text`. There is **no** `errors` parameter.
+  `overwrite`, `use_draft`, `sync`, and `errors` (*EncodingErrors*, default `"strict"`): As for
+  `write_text`.
 
 **Returns:**
 
@@ -529,30 +636,60 @@ write_json("out/null.json", None)                                 # file: 'null\
 **Under the hood:**
 
 ```python
-@validate_call
-def write_json(path, data, *, indent=2, ensure_ascii=False, sort_keys=False, allow_nan=False,
-               default=None, trailing_newline=True, encoding="utf-8", newline="\n",
-               overwrite=True, use_draft=True, sync=False) -> Path:
+@validate_call(exception=SimplibsFileError)
+def write_json(
+    path: PathLike,
+    data: Any,
+    *,
+    indent: int | str | None = 2,
+    ensure_ascii: bool = False,
+    sort_keys: bool = False,
+    allow_nan: bool = False,
+    default: Callable[[Any], Any] | None = None,
+    trailing_newline: bool = True,
+    encoding: EncodingName = "utf-8",
+    errors: EncodingErrors = "strict",
+    newline: NewlineMode = "\n",
+    overwrite: bool = True,
+    use_draft: bool = True,
+    sync: bool = False,
+) -> Path:
+    # 1. Normalize once — the failure card needs the path
     target = normalize_path(path)
 
-    try:                                               # serialize in memory; the file is untouched if this fails
-        text = json.dumps(data, indent=indent, ensure_ascii=ensure_ascii, sort_keys=sort_keys,
-                          allow_nan=allow_nan, default=default)
-    except (TypeError, ValueError) as caught_exc:
+    # 2. Serialize in memory; the file is untouched if this fails
+    try:
+        text = json.dumps(
+            data,
+            indent=indent,
+            ensure_ascii=ensure_ascii,
+            sort_keys=sort_keys,
+            allow_nan=allow_nan,
+            default=default,
+        )
+    except (TypeError, ValueError, RecursionError) as caught_exc:
         raise_json_encode_error(target, caught_exc)
 
-    if trailing_newline:                               # a text file ends with a line ending
+    # 3. A text file ends with a line ending
+    if trailing_newline:
         text += "\n"
 
-    return write_text(target, text, encoding=encoding, newline=newline,
-                      overwrite=overwrite, use_draft=use_draft, sync=sync)
+    # 4. Write it
+    return write_text(
+        target,
+        text,
+        encoding=encoding,
+        errors=errors,
+        newline=newline,
+        overwrite=overwrite,
+        use_draft=use_draft,
+        sync=sync,
+    )
 ```
 
 Three defaults differ from `json.dump` on purpose: `ensure_ascii=False` keeps Czech and other text
 readable; `allow_nan=False` fails loudly at write time rather than produce a file other tools
-cannot read; `trailing_newline=True` makes the file end like any text file. `errors` is not
-offered: JSON is almost always UTF-8, where nothing is unencodable — for another encoding, an
-unencodable character is a real error and a `ConversionError` card is the right answer.
+cannot read; `trailing_newline=True` makes the file end like any text file.
 
 [▲ Back to top](#-table-of-contents)
 
@@ -579,7 +716,7 @@ if line_ending != "\n":                                         # the same rule 
 
 try:
     return text.encode(encoding, errors)                        # in memory — the disk has not been touched
-except UnicodeEncodeError as caught_exc:
+except UnicodeError as caught_exc:
     raise_encode_error(target, encoding, caught_exc)            # names the character and its position
 ```
 

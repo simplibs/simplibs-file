@@ -60,7 +60,6 @@ def test_read_bytes_follows_symlink(tmp_path: Path, symlink_or_skip) -> None:
 
 
 def test_read_bytes_missing_file_raises_not_found(tmp_path: Path) -> None:
-    """A missing file is NotFoundError."""
     with pytest.raises(NotFoundError) as info:
         read_bytes(tmp_path / "missing.bin")
 

@@ -67,7 +67,6 @@ def test_file_size_missing_file_raises_not_found(tmp_path: Path) -> None:
 
 
 def test_file_size_directory_raises_state_error(tmp_path: Path) -> None:
-    """A directory is not a regular file."""
     with pytest.raises(StateError) as info:
         file_size(tmp_path)
 

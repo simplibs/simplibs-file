@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=69.0"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "simplibs-file"
-version = "0.1.0"
+version = "1.0.0"
 description = "Safe file handling: read, write, copy, move, back up and inspect files — atomically, with deterministic defaults and structured errors — as plain functions, composable rules and pipeline actions."
 readme = "README.md"
 license = "MIT"
@@ -28,21 +28,23 @@ keywords = [
     "developer-tools",
 ]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Topic :: System :: Filesystems",
+    "Typing :: Typed",
 ]
 dependencies = [
-    "simplibs-path>=0.1.1",
-    "simplibs-exception>=1.1.4",
-    "simplibs-rules>=0.4.0",
-    "simplibs-validate>=0.3.2",
-    "simplibs-actions>=0.2.2",
+    "simplibs-path>=1.0.0",
+    "simplibs-exception>=1.5.1",
+    "simplibs-rules>=1.2.0",
+    "simplibs-validate>=1.3.1",
+    "simplibs-actions>=1.2.0",
 ]
 
 [[project.authors]]
@@ -73,6 +75,10 @@ source = ["simplibs.file"]
 [tool.coverage.report]
 show_missing = true
 skip_empty = true
+fail_under = 100
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"simplibs.file" = ["py.typed"]

@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 from simplibs.exception.testing import assert_exception_function
 from simplibs.exception import ConversionError
+from simplibs.file import SimplibsFileError
 from simplibs.file.logic.write._validations import raise_json_encode_error
 
 
@@ -68,7 +69,7 @@ def test_raise_json_encode_error_contract(subtests, factory, path) -> None:
             "Convert custom objects to plain values, or pass default=... to convert them.",
             "Remove circular references and NaN/infinity values, and flatten extremely deep nesting.",
         ),
-        exception=type(caught_exc),
+        exception=(SimplibsFileError, caught_exc),
         verbose=False,
     )
 

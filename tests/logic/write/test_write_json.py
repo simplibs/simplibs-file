@@ -38,7 +38,6 @@ def test_write_json_non_ascii_text_is_written_as_it_is(tmp_path: Path) -> None:
 
 
 def test_write_json_ensure_ascii_escapes_non_ascii(tmp_path: Path) -> None:
-    """Opt-in escaping."""
     target = tmp_path / "a.json"
 
     write_json(target, {"k": "č"}, ensure_ascii=True, indent=None)
@@ -65,7 +64,6 @@ def test_write_json_indent_accepts_a_string(tmp_path: Path) -> None:
 
 
 def test_write_json_sort_keys_gives_reproducible_output(tmp_path: Path) -> None:
-    """Keys are sorted on request."""
     target = tmp_path / "a.json"
 
     write_json(target, {"b": 1, "a": 2}, sort_keys=True, indent=None)
@@ -280,3 +278,9 @@ def test_write_json_overwrite_false_refuses_an_existing_file(tmp_path: Path, use
         write_json(target, {"a": 1}, overwrite=False, use_draft=use_draft)
 
     assert target.read_text(encoding="utf-8") == "{}"
+
+
+def test_write_json_forwards_the_error_handler(tmp_path: Path) -> None:
+    result = write_json(tmp_path / "a.json", "č", encoding="ascii", errors="replace")
+
+    assert result.read_bytes() == b'"?"\n'

@@ -2,6 +2,7 @@ from pathlib import Path
 import pytest
 from simplibs.exception.testing import assert_exception_function
 from simplibs.exception import AccessError
+from simplibs.file import SimplibsFileError
 from simplibs.file.logic.operations._validations import raise_file_transfer_error
 
 
@@ -42,7 +43,7 @@ def test_raise_file_transfer_error_contract(subtests, caught_exc, source, destin
             "Make sure no other program is holding either file open.",
             "Verify that the destination storage has free space.",
         ),
-        exception=type(caught_exc),
+        exception=(SimplibsFileError, caught_exc),
         verbose=False,
     )
 

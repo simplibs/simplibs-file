@@ -1,6 +1,7 @@
 from pathlib import Path
 # Inners
-from ._helpers import FilePartIs, read_file_size
+from ._base_class import FilePartIs
+from ._tools import read_file_size
 
 
 class SizeIs(FilePartIs):

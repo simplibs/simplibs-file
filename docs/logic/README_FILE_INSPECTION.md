@@ -93,12 +93,16 @@ file_size("some_folder")        # raises StateError
 **Under the hood:**
 
 ```python
-@validate_call
-def file_size(path: PathLike) -> int:
-    source = resolve_source_file(path, "inspect")        # normalized, and a regular file
+@validate_call(exception=SimplibsFileError)
+def file_size(
+    path: PathLike,
+) -> int:
+    # 1. Normalize and verify there is a regular file
+    source = resolve_source_file(path, "inspect")
 
+    # 2. Ask the OS; no content is read
     try:
-        return source.stat().st_size                     # one stat, no content read
+        return source.stat().st_size
     except OSError as caught_exc:
         raise_file_access_error(source, "inspect", caught_exc)
 ```
@@ -149,21 +153,29 @@ if file_hash("config.json") != stored_digest:   # change detection: skip the wor
 **Under the hood:**
 
 ```python
-@validate_call
-def file_hash(path, *, algorithm="sha256", chunk_size=1_048_576) -> str:
+@validate_call(exception=SimplibsFileError)
+def file_hash(
+    path: PathLike,
+    *,
+    algorithm: HashAlgorithm = "sha256",
+    chunk_size: ByteCount = 1_048_576,
+) -> str:
+    # 1. Normalize and verify there is a regular file
     source = resolve_source_file(path, "hash")
 
-    # the two legacy algorithms are marked "not for security", so they also work on FIPS-restricted systems
+    # 2. The two legacy algorithms are marked "not for security", so they also work on FIPS-restricted systems
     legacy = algorithm in ("md5", "sha1")
     digest = hashlib.new(algorithm, usedforsecurity=not legacy)
 
+    # 3. Feed the file chunk by chunk
     try:
         with source.open("rb") as handle:
-            while chunk := handle.read(chunk_size):         # flat memory
+            while chunk := handle.read(chunk_size):
                 digest.update(chunk)
     except OSError as caught_exc:
         raise_file_access_error(source, "hash", caught_exc)
 
+    # 4. The hex digest
     return digest.hexdigest()
 ```
 
@@ -212,30 +224,38 @@ is_text_file(5)                                 # raises ValidationError — a w
 **Under the hood:**
 
 ```python
-# 1. read the sample; any refusal of the OS or of path handling is a plain "no"
-try:
-    candidate = normalize_path(path)
-    if not candidate.is_file():
+@validate_call(exception=SimplibsFileError)
+def is_text_file(
+    path: PathLike,
+    *,
+    sample_size: ByteCount = 8192,
+    encoding: EncodingName = "utf-8",
+    _validate_call: bool = True,
+) -> bool:
+    # 1. Read the sample; any refusal of the OS or of path handling is a plain "no"
+    try:
+        candidate = normalize_path(path)
+        if not candidate.is_file():
+            return False
+        with candidate.open("rb") as handle:
+            sample = handle.read(sample_size)
+    except (OSError, ValueError, SimpleException):
         return False
-    with candidate.open("rb") as handle:
-        sample = handle.read(sample_size)
-except (OSError, ValueError, SimpleException):
-    return False
 
-# 2. an empty file is text by convention
-if not sample:
-    return True
+    # 2. An empty file is text by convention (as `file` and Git treat it)
+    if not sample:
+        return True
 
-# 3. decode incrementally: a multi-byte character cut by the end of the sample is not an error —
-#    unless the sample is the whole file
-decoder = codecs.getincrementaldecoder(encoding)(errors="strict")
-try:
-    text = decoder.decode(sample, final=len(sample) < sample_size)
-except UnicodeDecodeError:
-    return False
+    # 3. Decode incrementally: a multi-byte character cut by the end of the sample is not an error —
+    #    unless the sample is the whole file
+    decoder = codecs.getincrementaldecoder(encoding)(errors="strict")
+    try:
+        text = decoder.decode(sample, final=len(sample) < sample_size)
+    except UnicodeError:
+        return False
 
-# 4. a NUL character is the classic mark of binary content (a NUL BYTE is fine in UTF-16/32 text)
-return "\x00" not in text
+    # 4. A NUL character is the classic mark of binary content (a NUL BYTE is fine in UTF-16/32 text)
+    return "\x00" not in text
 ```
 
 A **heuristic**, honestly: only the first `sample_size` bytes are judged. A binary file whose

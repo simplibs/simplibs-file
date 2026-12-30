@@ -1,0 +1,7 @@
+# Line endings: text files are stored with LF and checked out with LF on every system
+* text=auto eol=lf
+
+# Files that are never read as text
+*.zip binary
+*.png binary
+*.jpg binary

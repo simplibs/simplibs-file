@@ -59,7 +59,6 @@ def test_write_text_utf8_sig_writes_the_bom_at_the_start(tmp_path: Path) -> None
 
 
 def test_write_text_errors_replace_writes_a_substitute(tmp_path: Path) -> None:
-    """errors="replace" writes a substitute instead of failing."""
     target = tmp_path / "out.txt"
 
     write_text(target, "aéb", encoding="ascii", errors="replace")
@@ -69,7 +68,6 @@ def test_write_text_errors_replace_writes_a_substitute(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("use_draft", [True, False])
 def test_write_text_empty_text_creates_an_empty_file(tmp_path: Path, use_draft) -> None:
-    """An empty write is still a write."""
     target = tmp_path / "empty.txt"
 
     write_text(target, "", use_draft=use_draft)

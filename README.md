@@ -3,6 +3,7 @@
 [![PyPI](https://img.shields.io/pypi/v/simplibs-file)](https://pypi.org/project/simplibs-file/)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/downloads/)
 [![Licence](https://img.shields.io/badge/licence-MIT-green)](https://github.com/simplibs/simplibs-file/blob/main/LICENSE)
+[![tests](https://github.com/simplibs/simplibs-file/actions/workflows/tests.yml/badge.svg)](https://github.com/simplibs/simplibs-file/actions)
 
 **Files you can trust — read, write, copy and inspect, without surprises.**
 
@@ -65,6 +66,14 @@ those traps seriously:
 ```bash
 pip install simplibs-file
 ```
+
+Requires Python 3.11+. Installed with it:
+
+* `simplibs-path` — path handling and scanning
+* `simplibs-exception` — the structured error cards
+* `simplibs-rules` — the engine of the file rules
+* `simplibs-validate` — validation of every function argument
+* `simplibs-actions` — the pipeline steps
 
 ---
 
@@ -138,13 +147,15 @@ src/simplibs/file/
 ├── logic/                ◄── The functional core — plain functions, no Rule/Action knowledge
 │   ├── read/             ◄── read_bytes, read_text, read_lines, iter_lines, read_json
 │   ├── write/            ◄── write_bytes, append_bytes, write_text, append_text, write_lines, write_aggregated, write_json
-│   ├── operations/       ◄── copy_file, move_file, rename_file, delete_file, backup_file
+│   ├── operations/       ◄── copy_file, move_file, delete_file, backup_file
 │   ├── inspection/       ◄── file_size, file_hash, is_text_file
 │   ├── safe_writer/      ◄── SafeFileWriter, IGNORE_DRAFTS
-│   └── _common/          ◄── Internal helpers shared by the packages above
+│   ├── _commons/         ◄── Internal bricks shared by the packages above
+│   └── _validations/     ◄── Error cards shared by the packages above
 ├── rules/                ◄── Rule classes over files (domain folder) — IsTextFile, SizeIs, ContentIs
 ├── actions/              ◄── Action classes over the functions (domain folder)
 │   ├── read/  write/  destinations/  operations/  inspection/
+├── exceptions/           ◄── SimplibsFileError
 └── annotations/          ◄── Shared types — EncodingName, EncodingErrors, NewlineMode, ByteCount, TextCollection, HashAlgorithm, WriterMode
 ```
 
@@ -174,7 +185,7 @@ BOM never spoils the result.
 | `read_text`   | The whole text, line endings normalized to `"\n"` (`path`, `encoding="utf-8-sig"`, `errors="strict"`).         |
 | `read_lines`  | A list of lines (`path`, `encoding`, `errors`, `keep_ends=False`). Only `\n`, `\r\n` and `\r` end a line.      |
 | `iter_lines`  | The lazy counterpart of `read_lines` — one line at a time, flat memory (same parameters).                      |
-| `read_json`   | Reads and parses JSON; a syntax error carries the line and column (`path`, `encoding`, `errors`).              |
+| `read_json`   | Reads and parses JSON; a syntax error carries the line and column (`path`, `encoding`, `errors`, `allow_nan=False`, `reject_duplicate_keys=False`).              |
 
 ➡️ [README_FILE_READ](https://github.com/simplibs/simplibs-file/blob/main/docs/logic/README_FILE_READ.md)
 
@@ -193,7 +204,7 @@ Text is encoded in memory first; the target's folder is created when missing.
 | `append_text`      | Appends text; a BOM is never written into the middle of a file (`path`, `text`, `encoding`, `errors`, `newline`, `use_draft=False`, `sync`). |
 | `write_lines`      | One item per line (`path`, `lines`, ..., `trailing_newline=True`).                                                       |
 | `write_aggregated` | Joins fragments with a separator and writes them as one file (`path`, `parts`, `separator="\n"`, ..., `trailing_newline=False`). |
-| `write_json`       | Serializes first, then writes (`path`, `data`, `indent=2`, `ensure_ascii=False`, `sort_keys`, `allow_nan=False`, `default`, `trailing_newline=True`, ...). |
+| `write_json`       | Serializes first, then writes (`path`, `data`, `indent=2`, `ensure_ascii=False`, `sort_keys`, `allow_nan=False`, `default`, `errors="strict"`, `trailing_newline=True`, ...). |
 
 ➡️ [README_FILE_WRITE](https://github.com/simplibs/simplibs-file/blob/main/docs/logic/README_FILE_WRITE.md)
 
@@ -207,8 +218,7 @@ cross-device moves are atomic — complete, or not there.
 | Function      | Description / Parameters                                                                                              |
 |---------------|-----------------------------------------------------------------------------------------------------------------------|
 | `copy_file`   | Atomic copy keeping permissions and times (`source`, `destination`, `overwrite=False`, `sync=False`). The destination is a **file** path, never a folder. |
-| `move_file`   | Moves or renames — across folders **and devices**; a symlink is moved as a link (`source`, `destination`, `overwrite=False`). |
-| `rename_file` | The old name of `move_file` — the very same function.                                                                 |
+| `move_file`   | Moves or renames — across folders **and devices**; a symlink is moved as a link (`source`, `destination`, `overwrite=False`, `sync=False`). |
 | `delete_file` | Deletes a file or a symlink, never the link's target (`path`, `missing_ok=False`, `force=False`).                     |
 | `backup_file` | A backup next to the file, never overwriting an older one (`path`, `suffix=".bak"`, `timestamp=True`, `sync=False`).  |
 
@@ -264,7 +274,7 @@ the rule. Questions about the **path** itself (`IsFile`, `HasSuffix`, `NameIs`, 
 
 ---
 
-## ⚙️ `actions/` — Pipeline steps
+## 🔧 `actions/` — Pipeline steps
 
 Every function that takes one main value and returns one result is also an `Action` from
 [`simplibs-actions`](https://pypi.org/project/simplibs-actions/): configured once, called with
@@ -279,7 +289,7 @@ are offered: `WriteText(path=...)("content")` (the **content** flows) and
 | **read**        | `ReadBytes`, `ReadText`, `ReadLines`, `ReadJson`                                                             | path → `bytes` / `str` / `list[str]` / value |
 | **write**       | `WriteBytes`, `AppendBytes`, `WriteText`, `AppendText`, `WriteLines`, `WriteAggregated`, `WriteJson`         | content → written `Path`           |
 | **destinations**| `WriteBytesTo`, `AppendBytesTo`, `WriteTextTo`, `AppendTextTo`, `WriteLinesTo`, `WriteAggregatedTo`, `WriteJsonTo` | path → written `Path`        |
-| **operations**  | `CopyFile`, `CopyFileFrom`, `MoveFile`, `RenameFile`, `DeleteFile`, `BackupFile`                             | path → result `Path`               |
+| **operations**  | `CopyFile`, `CopyFileFrom`, `MoveFile`, `DeleteFile`, `BackupFile`                             | path → result `Path`               |
 | **inspection**  | `FileSize`, `FileHash`                                                                                       | path → `int` / `str`               |
 
 Predicates, `iter_lines` and `SafeFileWriter` have no action: a `Rule` is already a valid
@@ -290,7 +300,7 @@ fit a one-value-in, one-value-out model.
 
 ---
 
-## 🏷️ `annotations/` — Shared validatable annotations
+## 🔖 `annotations/` — Shared validatable annotations
 
 | Type             | Description                                                                                          |
 |------------------|------------------------------------------------------------------------------------------------------|
@@ -343,7 +353,42 @@ cards rather than bare `OSError`s and `UnicodeError`s:
 | `AccessError`        | The operating system refused (permissions, a locked file, a full disk).                        |
 | `OperationError`     | An operation ran out of options (no free numbered backup name left).                           |
 
+Every card of the library, and every refusal of its functions and actions, is also a
+`SimplibsFileError`, so one `except` covers them all. A card that wraps an OS, decoding or JSON error
+keeps it as `__cause__`, and `except OSError` or `except json.JSONDecodeError` still works.
+
+```python
+from simplibs.file import SimplibsFileError, read_json
+
+try:
+    read_json("missing.json")
+except SimplibsFileError as error:
+    print(error.error_name)        # -> FILE_READ_NOT_FOUND
+```
+
+Not covered: the plain `TypeError` of a missing or extra argument, and errors raised by
+`simplibs-path` itself (they carry `SimplibsPathError`).
+
 Predicates (`is_text_file`, `rules/`) never raise for disk problems — they return `False`.
+
+### Error names
+
+| Exception | `error_name` | Raised when |
+|---|---|---|
+| `NotFoundError` | `FILE_READ_NOT_FOUND`, `FILE_HASH_NOT_FOUND`, `FILE_INSPECT_NOT_FOUND`, `FILE_COPY_NOT_FOUND`, `FILE_MOVE_NOT_FOUND`, `FILE_BACKUP_NOT_FOUND`, `FILE_DELETE_NOT_FOUND` | A required file does not exist. |
+| `StateError` | `FILE_READ_NOT_A_FILE`, `FILE_HASH_NOT_A_FILE`, `FILE_INSPECT_NOT_A_FILE`, `FILE_COPY_NOT_A_FILE`, `FILE_MOVE_NOT_A_FILE`, `FILE_BACKUP_NOT_A_FILE`, `FILE_DELETE_NOT_A_FILE` | The path is not a regular file. |
+| `StateError` | `FILE_COPY_DESTINATION_IS_DIRECTORY`, `FILE_MOVE_DESTINATION_IS_DIRECTORY`, `FILE_WRITE_DESTINATION_IS_DIRECTORY`, `FILE_APPEND_DESTINATION_IS_DIRECTORY` | A directory stands where the file should go. |
+| `StateError` | `SAFE_WRITER_ALREADY_ACTIVE` | One writer instance entered twice. |
+| `AlreadyExistsError` | `FILE_COPY_DESTINATION_EXISTS`, `FILE_MOVE_DESTINATION_EXISTS`, `FILE_WRITE_DESTINATION_EXISTS` | The destination exists and `overwrite=False`. |
+| `AccessError` | `FILE_READ_FAILED`, `FILE_HASH_FAILED`, `FILE_INSPECT_FAILED`, `FILE_COPY_FAILED`, `FILE_MOVE_FAILED`, `FILE_BACKUP_FAILED`, `FILE_DELETE_FAILED`, `FILE_WRITE_FAILED`, `FILE_APPEND_FAILED` | The operating system refused. |
+| `AccessError` | `SAFE_WRITER_DRAFT_CREATE_FAILED`, `SAFE_WRITER_DRAFT_OPEN_FAILED`, `SAFE_WRITER_COMMIT_FAILED` | The draft cannot be created, opened or swapped in. |
+| `ParamError` | `FILE_COPY_SAME_FILE`, `FILE_MOVE_SAME_FILE`, `FILE_BACKUP_SAME_FILE` | Source and destination are the same file. |
+| `ParamError` | `FILE_BACKUP_INVALID_SUFFIX` | A malformed backup suffix. |
+| `ParamError` | `RULE_PARAM_INVALID` | A file rule is built with a wrong option. |
+| `ConversionError` | `FILE_DECODE_FAILED`, `FILE_ENCODE_FAILED` | Bytes do not decode, or a text cannot be encoded. |
+| `ConversionError` | `FILE_JSON_DECODE_FAILED`, `FILE_JSON_DUPLICATE_KEY`, `FILE_JSON_ENCODE_FAILED` | JSON is malformed, repeats a key, or a value cannot be serialized. |
+| `ValidationError` | `FILE_SIZE_IS_ERROR`, `FILE_CONTENT_IS_ERROR`, `IS_TEXT_FILE_ERROR` | A file rule refuses a value through its error card. |
+| `ValidationError` | `FILE_SIZE_IS_UNREACHABLE_ERROR`, `FILE_CONTENT_IS_UNREACHABLE_ERROR` | The file passed while its error card was being built. |
 
 ---
 

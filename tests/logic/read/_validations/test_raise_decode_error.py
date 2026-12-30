@@ -2,6 +2,7 @@ from pathlib import Path
 import pytest
 from simplibs.exception.testing import assert_exception_function
 from simplibs.exception import ConversionError
+from simplibs.file import SimplibsFileError
 from simplibs.file.logic.read._validations import raise_decode_error
 
 
@@ -48,7 +49,7 @@ def test_raise_decode_error_contract(subtests, data, encoding, path) -> None:
             "Use errors='replace' to read it with substitution characters instead of failing.",
             "If the file is binary, read it with read_bytes().",
         ),
-        exception=UnicodeDecodeError,
+        exception=(SimplibsFileError, caught_exc),
         verbose=False,
     )
 

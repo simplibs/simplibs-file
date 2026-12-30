@@ -47,7 +47,6 @@ def test_append_bytes_several_appends_accumulate(tmp_path: Path, use_draft) -> N
 
 @pytest.mark.parametrize("use_draft", [True, False])
 def test_append_bytes_empty_data_creates_an_empty_file(tmp_path: Path, use_draft) -> None:
-    """An empty append still creates the file."""
     target = tmp_path / "empty.bin"
 
     append_bytes(target, b"", use_draft=use_draft)
@@ -90,7 +89,6 @@ def test_append_bytes_creates_missing_folders(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("use_draft", [True, False])
 def test_append_bytes_directory_at_target_is_a_state_error(tmp_path: Path, use_draft) -> None:
-    """A directory cannot be appended to."""
     target = tmp_path / "folder"
     target.mkdir()
 
@@ -114,7 +112,7 @@ def test_append_bytes_draft_mode_uses_append_mode_of_the_writer(tmp_path: Path, 
 
     append_bytes(tmp_path / "log.bin", b"x", use_draft=True, sync=True)
 
-    assert received == [{"mode": "ab", "sync": True}]
+    assert received == [{"mode": "ab", "sync": True, "_validate_call": False}]
 
 
 def test_append_bytes_does_not_wrap_a_card_of_the_safe_writer_twice(tmp_path: Path, monkeypatch) -> None:
@@ -215,3 +213,9 @@ def test_append_bytes_rejects_text(tmp_path: Path) -> None:
         append_bytes(target, "text")  # type: ignore[arg-type]
 
     assert target.read_bytes() == b"one"
+
+
+def test_append_bytes_accepts_a_view_with_gaps(tmp_path: Path) -> None:
+    result = append_bytes(tmp_path / "out.bin", memoryview(b"abcd")[::2])
+
+    assert result.read_bytes() == b"ac"

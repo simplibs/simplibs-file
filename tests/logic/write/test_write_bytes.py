@@ -41,7 +41,6 @@ def test_write_bytes_replaces_an_existing_file(tmp_path: Path, use_draft) -> Non
 
 @pytest.mark.parametrize("use_draft", [True, False])
 def test_write_bytes_empty_data_creates_an_empty_file(tmp_path: Path, use_draft) -> None:
-    """An empty write is still a write."""
     target = tmp_path / "empty.bin"
 
     write_bytes(target, b"", use_draft=use_draft)
@@ -139,15 +138,16 @@ def test_write_bytes_direct_mode_is_exact_when_the_file_appears_in_between(tmp_p
     assert target.read_bytes() == b"someone was faster"
 
 
-def test_write_bytes_draft_mode_overwrite_false_is_best_effort(tmp_path: Path, monkeypatch) -> None:
-    """Documented: os.replace overwrites silently if the file appears in the last millisecond."""
+def test_write_bytes_draft_mode_overwrite_false_holds_when_the_file_appears_late(tmp_path: Path, monkeypatch) -> None:
+    """The writer publishes exclusively; a file created in the meantime survives."""
     target = (tmp_path / "out.bin").resolve()
     target.write_bytes(b"someone was faster")
     monkeypatch.setattr(MODULE, "prepare_write_target", lambda path, operation, *, overwrite=True: target)
 
-    write_bytes(target, b"new", overwrite=False, use_draft=True)
+    with pytest.raises(AlreadyExistsError):
+        write_bytes(target, b"new", overwrite=False, use_draft=True)
 
-    assert target.read_bytes() == b"new"
+    assert target.read_bytes() == b"someone was faster"
 
 
 # ----------------------------------------------------------------------
@@ -271,7 +271,7 @@ def test_write_bytes_draft_mode_forwards_sync_to_the_writer(tmp_path: Path, monk
 
     write_bytes(tmp_path / "out.bin", b"x", sync=sync)
 
-    assert received == [{"mode": "wb", "sync": sync}]
+    assert received == [{"mode": "wb", "overwrite": True, "sync": sync, "_validate_call": False}]
 
 
 # ----------------------------------------------------------------------
@@ -295,3 +295,10 @@ def test_write_bytes_rejects_text(tmp_path: Path) -> None:
         write_bytes(tmp_path / "out.bin", "text")  # type: ignore[arg-type]
 
     assert not (tmp_path / "out.bin").exists()
+
+
+@pytest.mark.parametrize("use_draft", [False, True])
+def test_write_bytes_accepts_a_view_with_gaps(tmp_path: Path, use_draft) -> None:
+    result = write_bytes(tmp_path / "out.bin", memoryview(b"abcd")[::2], use_draft=use_draft)
+
+    assert result.read_bytes() == b"ac"

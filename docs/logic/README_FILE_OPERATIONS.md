@@ -7,7 +7,7 @@ produced — the copy, the new location, the deleted entry, the backup — so th
 straight into the next step.
 
 ```python
-from simplibs.file import backup_file, copy_file, delete_file, move_file, rename_file
+from simplibs.file import backup_file, copy_file, delete_file, move_file
 ```
 
 Every function accepts its paths as a [`PathLike`](../README_FILE_ANNOTATIONS.md) — a
@@ -42,11 +42,19 @@ the link instead of the file it points to.
 
 ## A note on overwriting and races
 
-`overwrite=False` (the default of `copy_file` and `move_file`) is a **fail-fast check with a
-good message**, not a reservation: between the check and the swap another process can create
-the destination, and the swap then replaces it. The same holds for the name a backup chooses.
-A real operation still handles its own errors; these checks only make the common mistake
-cheap to see.
+`overwrite=False` of `copy_file` — and the name a backup takes — is **guaranteed**: the draft is
+published exclusively (a hard link on Linux and macOS, a rename that refuses an existing file on
+Windows), so a file created by another process in the meantime is never replaced. Only a
+filesystem without hard links falls back to a last-moment check.
+
+`move_file(overwrite=False)` is a **fail-fast check**, not a reservation: between the check and
+the rename another process can create the destination, and the rename then replaces it (on
+Windows too, because the move uses `os.replace`).
+
+## A note on ownership
+
+An atomic replacement puts a **new** file in place. The permissions are carried over; the owner,
+ACLs, extended attributes and other hard links of the replaced file may not be.
 
 ## A note on errors
 
@@ -68,7 +76,6 @@ together with what the OS reported.
 
 * [`copy_file`](#copy_file)
 * [`move_file`](#move_file)
-* [`rename_file`](#rename_file)
 * [`delete_file`](#delete_file)
 * [`backup_file`](#backup_file)
 * [The helpers behind them](#the-helpers-behind-them)
@@ -116,19 +123,34 @@ copy_file("report.txt", "report.txt")               # raises ParamError — the 
 **Under the hood:**
 
 ```python
-@validate_call
-def copy_file(source, destination, *, overwrite=False, sync=False) -> Path:
-    source_path = resolve_source_file(source, "copy")            # normalized, and a regular file
+@validate_call(exception=SimplibsFileError)
+def copy_file(
+    source: PathLike,
+    destination: PathLike,
+    *,
+    overwrite: bool = False,
+    sync: bool = False,
+) -> Path:
+    # 1. A verified source and a normalized destination
+    source_path = resolve_source_file(source, "copy")
     destination_path = normalize_path(destination)
 
-    prepare_destination(source_path, destination_path, "copy", overwrite=overwrite)   # same file? a directory? already there?
+    # 2. Same file? a directory? already there?
+    prepare_destination(source_path, destination_path, "copy", overwrite=overwrite)
+
+    # 3. Guarantee the destination's folder
     ensure_parent_dir(destination_path)
 
+    # 4. Copy through a draft; an OS failure becomes a card showing both paths
     try:
-        copy_atomically(source_path, destination_path, sync=sync)   # through a draft
+        copy_atomically(source_path, destination_path, overwrite=overwrite, sync=sync)
     except OSError as caught_exc:
-        raise_file_transfer_error(source_path, destination_path, "copy", caught_exc)   # a card showing both paths
+        # 4.1 The destination appeared after the check
+        if isinstance(caught_exc, FileExistsError) and not overwrite:
+            raise_destination_exists_error(destination_path, "copy")
+        raise_file_transfer_error(source_path, destination_path, "copy", caught_exc)
 
+    # 5. The guaranteed copy
     return destination_path
 ```
 
@@ -153,9 +175,9 @@ Moves or renames a file — across folders **and across devices** — working on
 * `destination` (*PathLike*): The new **file** path. Its folder is created if missing.
 * `overwrite` (*bool*, keyword-only, default `False`): If `False`, an existing destination raises.
 
-There is **no** `sync` parameter: a same-device rename has no data to flush, and a power-loss
-guarantee for the rename itself would need a folder `fsync` that Windows does not offer. The
-parameter would promise more than it can keep.
+* `sync` (*bool*, keyword-only, default `False`): Flush the data before the rename and both
+  folders after it (Windows cannot flush a folder; a read-only file is skipped there). A move to
+  another device is **always** flushed, because it removes the source.
 
 **Returns:**
 
@@ -182,32 +204,57 @@ move_file("report.txt", "G:/backup/report.txt")         # another device — cop
 **Under the hood:**
 
 ```python
-@validate_call
-def move_file(source, destination, *, overwrite=False) -> Path:
-    source_path = normalize_entry_path(source)               # a symlink in the final position stays a symlink
+@validate_call(exception=SimplibsFileError)
+def move_file(
+    source: PathLike,
+    destination: PathLike,
+    *,
+    overwrite: bool = False,
+    sync: bool = False,
+) -> Path:
+    # 1. Entry semantics — a symlink in the final position stays a symlink
+    source_path = normalize_entry_path(source)
     destination_path = normalize_entry_path(destination)
 
-    # the source must be an existing file ENTRY (a dangling symlink counts)
-    exists = os.path.lexists(source_path)
-    is_file_entry = exists and (source_path.is_symlink() or source_path.is_file())
+    # 2. The source must be an existing file entry
+    try:
+        exists = os.path.lexists(source_path)
+        is_file_entry = exists and (source_path.is_symlink() or source_path.is_file())
+    except OSError as caught_exc:
+        raise_file_access_error(source_path, "move", caught_exc)
     if not exists:
         raise_file_not_found_error(source_path, "move")
     if not is_file_entry:
         raise_not_a_file_error(source_path, "move")
 
+    # 3. Same file? a directory? already there?
     prepare_destination(source_path, destination_path, "move", overwrite=overwrite)
+
+    # 4. Guarantee the destination's folder
     ensure_parent_dir(destination_path)
 
+    # 5. One atomic rename (with `sync`, the data is flushed first)
     try:
-        replace_with_retry(source_path, destination_path)            # one atomic rename
+        if sync and not source_path.is_symlink():
+            sync_file(source_path)
+        replace_with_retry(source_path, destination_path)
     except OSError as caught_exc:
-        if not is_cross_device_error(caught_exc):                    # anything but "different device" is real
+        # 5.1 Anything but "different device" is a real failure
+        if not is_cross_device_error(caught_exc):
             raise_file_transfer_error(source_path, destination_path, "move", caught_exc)
+
+        # 5.2 Different device — copy completely, then remove the source
         try:
-            move_across_devices(source_path, destination_path)       # copy completely, then remove the source
+            move_across_devices(source_path, destination_path)
         except OSError as fallback_exc:
             raise_file_transfer_error(source_path, destination_path, "move", fallback_exc)
 
+    # 5.3 A rename is durable once both folders are flushed
+    if sync:
+        sync_folder(destination_path.parent)
+        sync_folder(source_path.parent)
+
+    # 6. The new location
     return destination_path
 ```
 
@@ -224,38 +271,6 @@ a legitimate rename — see [`prepare_destination`](#the-helpers-behind-them).
 
 ---
 
-### `rename_file`
-
-The old name of [`move_file`](#move_file) — **the very same function object**, kept so that
-code written against `rename_file` keeps working.
-
-**Parameters, returns, raises:** exactly those of [`move_file`](#move_file).
-
-**Example usage:**
-
-```python
-rename_file("reports/draft.txt", "reports/final.txt")      # -> <cwd>/reports/final.txt
-rename_file is move_file                                   # -> True
-```
-
-**Under the hood:**
-
-```python
-from .move_file import move_file
-
-rename_file = move_file
-```
-
-It is an alias, not a wrapper: a wrapper would be a second `@validate_call` function to
-document and test, and an alias cannot drift away from the original. The one visible
-consequence is introspection — `rename_file.__name__` is `"move_file"`, so error cards and
-tracebacks name the real function. (The [`RenameFile`](../README_FILE_ACTIONS.md#renamefile)
-action, by contrast, is a separate class, so that pipeline logs say `RenameFile`.)
-
-[▲ Back to top](#-table-of-contents)
-
----
-
 ### `delete_file`
 
 Deletes a file — or a symlink, **without touching what it points to**.
@@ -266,8 +281,9 @@ Deletes a file — or a symlink, **without touching what it points to**.
 * `missing_ok` (*bool*, keyword-only, default `False`): If `True`, a missing path is accepted
   silently.
 * `force` (*bool*, keyword-only, default `False`): If `True`, a read-only file is made writable
-  first (a problem on Windows, where read-only files cannot be deleted). Off by default —
-  removing a protection is an explicit choice.
+  and deleted — **on Windows**, the only system where the file's own flag blocks deletion. If the
+  deletion still fails, the original mode is restored. Elsewhere `force` changes nothing. Off by
+  default — removing a protection is an explicit choice.
 
 **Returns:**
 
@@ -294,37 +310,67 @@ delete_file("some_folder")                      # raises StateError
 **Under the hood:**
 
 ```python
-@validate_call
-def delete_file(path, *, missing_ok=False, force=False) -> Path:
-    entry = normalize_entry_path(path)                       # "link" means the link itself
+@validate_call(exception=SimplibsFileError)
+def delete_file(
+    path: PathLike,
+    *,
+    missing_ok: bool = False,
+    force: bool = False,
+) -> Path:
+    # 1. Entry semantics — "link" means the link itself
+    entry = normalize_entry_path(path)
 
-    exists = os.path.lexists(entry)                          # a dangling symlink exists as an entry
-    is_file_entry = exists and (entry.is_symlink() or entry.is_file())
+    # 2. Ask the disk about the ENTRY (a dangling symlink exists as an entry)
+    try:
+        exists = os.path.lexists(entry)
+        is_file_entry = exists and (entry.is_symlink() or entry.is_file())
+    except OSError as caught_exc:
+        raise_file_access_error(entry, "delete", caught_exc)
 
+    # 3. Missing
     if not exists:
         if missing_ok:
             return entry
         raise_file_not_found_error(entry, "delete")
-    if not is_file_entry:
-        raise_not_a_file_error(entry, "delete")              # a directory is not deleted here
 
+    # 4. A directory (or a special entry) is not something this function deletes
+    if not is_file_entry:
+        raise_not_a_file_error(entry, "delete")
+
+    # 5. Delete
     try:
         entry.unlink()
-    except FileNotFoundError:                                # it vanished since the check
+
+    # 5.1 It vanished since the check
+    except FileNotFoundError:
         if not missing_ok:
             raise_file_not_found_error(entry, "delete")
-    except PermissionError as caught_exc:                    # read-only on Windows
-        if not force:
+
+    # 5.2 Read-only (Windows) — with `force` clear the flag and try once more
+    except PermissionError as caught_exc:
+        # Only Windows refuses to delete because of the file's own flag; elsewhere the
+        # refusal comes from the folder, and changing the file's mode would only damage it
+        if not force or os.name != "nt" or entry.is_symlink():
             raise_file_access_error(entry, "delete", caught_exc)
+        original_mode = None
         try:
-            if not entry.is_symlink():
-                os.chmod(entry, stat.S_IWRITE)               # never the flag of a symlink's TARGET
+            original_mode = stat.S_IMODE(entry.stat().st_mode)
+            os.chmod(entry, stat.S_IWRITE)
             entry.unlink()
         except OSError as retry_exc:
+            # A failed deletion leaves the file as it was
+            if original_mode is not None:
+                try:
+                    os.chmod(entry, original_mode)
+                except OSError:
+                    pass
             raise_file_access_error(entry, "delete", retry_exc)
+
+    # 5.3 Any other OS refusal
     except OSError as caught_exc:
         raise_file_access_error(entry, "delete", caught_exc)
 
+    # 6. The deleted entry's path
     return entry
 ```
 
@@ -380,30 +426,45 @@ backup_file("report.txt", suffix="", timestamp=False)      # raises ParamError (
 **Under the hood:**
 
 ```python
-@validate_call
-def backup_file(path, *, suffix=".bak", timestamp=True, sync=False) -> Path:
-    if not is_valid_suffix(suffix):                          # would produce names like "report.txtbak"
+@validate_call(exception=SimplibsFileError)
+def backup_file(
+    path: PathLike,
+    *,
+    suffix: str = ".bak",
+    timestamp: bool = True,
+    sync: bool = False,
+) -> Path:
+    # 1. A malformed suffix would produce names like "report.txtbak"
+    if not is_valid_suffix(suffix):
         raise_invalid_suffix_error(suffix, "backup")
 
-    source = resolve_source_file(path, "backup")             # a verified, regular file
+    # 2. A verified source
+    source = resolve_source_file(path, "backup")
 
-    # <stem>[_<timestamp>]<extension><suffix>
+    # 3. Build the backup's name: <stem>[_<timestamp>]<extension><suffix>
     name_parts = [source.stem]
     if timestamp:
         name_parts.append(build_timestamp())
     candidate = source.with_name("_".join(name_parts) + source.suffix + suffix)
 
-    if candidate == source:                                  # no stamp and no suffix: the "backup" is the source
+    # 4. Without a stamp and a suffix the "backup" would be the source itself
+    if candidate == source:
         raise_same_file_error(source, "backup")
 
-    backup_path = make_unique_path(candidate)                # two backups in one second never collide
+    # 5. Publish exclusively under the first free name; a name taken in the meantime moves on to the next
+    attempt = 0
+    while True:
+        attempt += 1
+        backup_path = make_unique_path(candidate)
+        try:
+            copy_atomically(source, backup_path, overwrite=False, sync=sync)
+        except OSError as caught_exc:
+            if isinstance(caught_exc, FileExistsError) and attempt < MAX_BACKUP_NAME_ATTEMPTS:
+                continue
+            raise_file_transfer_error(source, backup_path, "backup", caught_exc)
 
-    try:
-        copy_atomically(source, backup_path, sync=sync)      # through a draft
-    except OSError as caught_exc:
-        raise_file_transfer_error(source, backup_path, "backup", caught_exc)
-
-    return backup_path
+        # 6. The finished backup
+        return backup_path
 ```
 
 The stamp has a **one-second** resolution; two backups in the same second used to get the same
@@ -414,8 +475,8 @@ is why the copy goes through a draft. The name keeps the shape
 `<stem>[_<timestamp>]<extension><suffix>`, so existing backups keep the same look, and the
 backup lives next to the **real** file (the source is resolved with symlinks followed). The
 clock is a separate function (`build_timestamp`) so the format can be tested without patching
-time. As with `overwrite=False`, [`make_unique_path`](https://pypi.org/project/simplibs-path/)
-only *looks*: another process could create the chosen name before the swap.
+time. `make_unique_path` only *looks*, so the backup is published exclusively: if another process
+takes the chosen name first, the next free one is used.
 
 [▲ Back to top](#-table-of-contents)
 
@@ -428,9 +489,9 @@ each is the one place where its rule lives.
 
 | Helper                                             | What it does                                                                                       | Used by                                         |
 |----------------------------------------------------|----------------------------------------------------------------------------------------------------|-------------------------------------------------|
-| `copy_atomically(source, destination, *, sync)`    | Copies through a draft so the destination is the complete copy or untouched.                       | `copy_file`, `backup_file`, `move_across_devices` |
+| `copy_atomically(source, destination, *, overwrite, sync)`    | Copies through a draft so the destination is the complete copy or untouched.                       | `copy_file`, `backup_file`, `move_across_devices` |
 | `prepare_destination(source, destination, operation, *, overwrite)` | Answers "same file? a directory? already there?" once.                       | `copy_file`, `move_file`                        |
-| `move_across_devices(source, destination, *, sync)`| The cross-device fallback of a move: atomic copy first, then remove the source.                    | `move_file`                                     |
+| `move_across_devices(source, destination)`| The cross-device fallback of a move: atomic copy first, then remove the source.                    | `move_file`                                     |
 | `is_cross_device_error(exc)`                       | Recognizes "not on the same disk": `EXDEV` on POSIX, Windows error 17.                             | `move_file`                                     |
 | `build_timestamp(now=None)`                        | Formats a moment as a sortable, filename-safe `YYYYMMDD_HHMMSS`; `now` makes the clock testable.   | `backup_file`                                   |
 
@@ -438,19 +499,16 @@ each is the one place where its rule lives.
 `shutil.copy2` does — data plus permissions and times — but into a draft:
 
 ```python
-draft_path = create_draft(destination, append=False)        # a private file next to the destination
+draft_path = create_draft(destination, append=False, private=True)   # readable by the owner only
 
 try:
-    shutil.copyfile(source, draft_path)                     # the data ...
-    shutil.copystat(source, draft_path)                     # ... and the permissions and times of the source
-    commit_draft(draft_path, destination, keep_mode=False, sync=sync)   # swap it in
+    shutil.copyfile(source, draft_path)                     # the data
+    commit_draft(draft_path, destination, stat_from=source, # flush, then permissions and times,
+                 exclusive=not overwrite, sync=sync)        # then publish
 except BaseException:
     delete_draft(draft_path)                                # whatever went wrong, no draft is left
     raise
 ```
-
-`keep_mode=False` stops `commit_draft` from overwriting the copied permissions with the mode of
-a destination being replaced.
 
 **`prepare_destination`** is the same four questions for a copy and a move; the caller decides
 *how* the paths were normalized (content semantics for a copy, entry semantics for a move):
@@ -483,8 +541,9 @@ if exists and not overwrite:                                # 5. replaced only w
 if source.is_symlink():                                     # a link is an entry pointing somewhere
     raise OSError("A symbolic link cannot be moved to another device.")
 
-copy_atomically(source, destination, sync=sync)             # the copy is complete and in place first ...
+copy_atomically(source, destination, sync=True)             # the copy is complete and flushed first ...
 source.unlink()                                             # ... only then is the source removed
+sync_folder(source.parent)
 ```
 
 The worst case — the copy is done and the source is locked — leaves **two** files, never none.

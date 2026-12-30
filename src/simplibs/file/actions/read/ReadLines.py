@@ -1,5 +1,6 @@
 from simplibs.actions import create_action
 # Outers
+from ...exceptions import SimplibsFileError
 from ...logic.read import read_lines
 
 
@@ -7,6 +8,7 @@ ReadLines = create_action(
     read_lines,
     main_param="path",
     class_name="ReadLines",
+    exception=SimplibsFileError,
 )
 """Action wrapping `read_lines` — reads a file as a list of lines."""
 

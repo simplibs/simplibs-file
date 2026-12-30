@@ -160,7 +160,7 @@ valid utf-8`), so the verdict is explainable. Error name: `IS_TEXT_FILE_ERROR`.
 <summary>🔍 Under the hood</summary>
 
 ```python
-from simplibs.path.tools import build_path_rule_exception, to_path
+from simplibs.path.shared_api import build_path_rule_exception, to_path
 
 
 class IsTextFile(Rule):

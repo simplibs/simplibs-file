@@ -4,7 +4,7 @@ import pytest
 from simplibs.rules import IsTyping
 from simplibs.validate.testing import assert_type_contract
 from simplibs.file.annotations import TextCollection
-from simplibs.file.annotations._helpers import is_text_collection
+from simplibs.file._commons import is_text_collection
 
 
 @pytest.mark.parametrize("value", [[], ["a"], ["a", "b"], ("a", "b"), {"a", "b"}, ["Příliš", "žluťoučký"]])

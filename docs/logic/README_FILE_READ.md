@@ -69,7 +69,17 @@ unlike `str.splitlines`.
 | The OS refuses the read (permissions, a locked file)            | `AccessError`     |
 | The bytes are not valid text in the encoding; JSON is malformed | `ConversionError` |
 
+Every card is also a `SimplibsFileError`.
+
 A symlink is **followed** — the content behind it is what is read.
+
+---
+
+## A note on UTF-16 without a BOM
+
+A UTF-16 file without a byte-order mark does not say its byte order. `read_text` and `read_lines`
+then assume the machine's own, and may return nonsense without an error; pass `"utf-16-le"` or
+`"utf-16-be"` when you know it. `iter_lines` reports a `ConversionError`.
 
 ---
 
@@ -116,10 +126,14 @@ read_bytes("some_folder")                   # raises StateError
 **Under the hood:**
 
 ```python
-@validate_call
-def read_bytes(path: PathLike) -> bytes:
-    source = resolve_source_file(path, "read")        # normalized, and a regular file
+@validate_call(exception=SimplibsFileError)
+def read_bytes(
+    path: PathLike,
+) -> bytes:
+    # 1. Normalize and verify there is a regular file
+    source = resolve_source_file(path, "read")
 
+    # 2. Read everything; an OS refusal becomes a card
     try:
         return source.read_bytes()
     except OSError as caught_exc:
@@ -166,13 +180,21 @@ read_text("binary.bin")                             # raises ConversionError (of
 **Under the hood:**
 
 ```python
-@validate_call
-def read_text(path, *, encoding="utf-8-sig", errors="strict") -> str:
-    source = normalize_path(path)                     # once — the decoder needs the path for its failure card
+@validate_call(exception=SimplibsFileError)
+def read_text(
+    path: PathLike,
+    *,
+    encoding: EncodingName = "utf-8-sig",
+    errors: EncodingErrors = "strict",
+) -> str:
+    # 1. Normalize once — the decoder needs the path for its failure card
+    source = normalize_path(path)
 
+    # 2. Read the bytes, decode them in memory
     text = decode_bytes(read_bytes(source), source, encoding=encoding, errors=errors)
 
-    return text.replace("\r\n", "\n").replace("\r", "\n")      # "\r\n" first, or it would become two line ends
+    # 3. Universal newlines — "\r\n" first, or it would become two line ends
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 ```
 
 The result matches `Path.read_text`, so code that moves from `pathlib` keeps behaving. A caller
@@ -218,13 +240,24 @@ write_lines("copy.txt", read_lines("a.txt"))    # the round trip reproduces the 
 **Under the hood:**
 
 ```python
-@validate_call
-def read_lines(path, *, encoding="utf-8-sig", errors="strict", keep_ends=False) -> list[str]:
+@validate_call(exception=SimplibsFileError)
+def read_lines(
+    path: PathLike,
+    *,
+    encoding: EncodingName = "utf-8-sig",
+    errors: EncodingErrors = "strict",
+    keep_ends: bool = False,
+) -> list[str]:
+    # 1. Normalize once — the decoder needs the path for its failure card
     source = normalize_path(path)
+
+    # 2. Read the bytes, decode them in memory
     text = decode_bytes(read_bytes(source), source, encoding=encoding, errors=errors)
 
-    lines = io.StringIO(text, newline="").readlines()       # newline="" leaves the endings untranslated
+    # 3. Split on \n, \r\n and \r only — newline="" leaves the endings untranslated
+    lines = io.StringIO(text, newline="").readlines()
 
+    # 4. Keep or strip the original endings
     return lines if keep_ends else [strip_line_ending(line) for line in lines]
 ```
 
@@ -248,6 +281,10 @@ Reads a file and parses its content as JSON.
 * `encoding` (*EncodingName*, keyword-only, default `"utf-8-sig"`): So a BOM written by a Windows
   tool does not break parsing.
 * `errors` (*EncodingErrors*, keyword-only, default `"strict"`)
+* `allow_nan` (*bool*, keyword-only, default `False`): Accept `NaN`, `Infinity` and `-Infinity`,
+  which are not valid JSON.
+* `reject_duplicate_keys` (*bool*, keyword-only, default `False`): Refuse a key written twice in one
+  object. Without it the last value wins.
 
 **Returns:**
 
@@ -257,7 +294,9 @@ Reads a file and parses its content as JSON.
 
 * `NotFoundError`, `StateError`, `AccessError`: As for [`read_bytes`](#read_bytes).
 * `ConversionError`: The bytes are not valid text, **or** the text is not valid JSON — the card
-  carries the line and the column.
+  carries the line and the column. Also raised for nesting that is too deep or a number too long
+  to convert. With `reject_duplicate_keys=True` a repeated key raises `FILE_JSON_DUPLICATE_KEY`,
+  also catchable as `ValueError`.
 
 **Example usage:**
 
@@ -267,25 +306,45 @@ read_json("list.json")                          # -> [1, 2, 3]
 read_json("null.json")                          # -> None
 read_json("broken.json")                        # raises ConversionError — "Expecting ',' delimiter (line 4, column 3)"
 read_json("empty.json")                         # raises ConversionError
+read_json("twice.json", reject_duplicate_keys=True)   # raises ConversionError — {"a": 1, "a": 2}
 ```
 
 **Under the hood:**
 
 ```python
-@validate_call
-def read_json(path, *, encoding="utf-8-sig", errors="strict") -> Any:
+@validate_call(exception=SimplibsFileError)
+def read_json(
+    path: PathLike,
+    *,
+    encoding: EncodingName = "utf-8-sig",
+    errors: EncodingErrors = "strict",
+    allow_nan: bool = False,
+    reject_duplicate_keys: bool = False,
+) -> Any:
+    # 1. Normalize once — the failure card needs the path
     source = normalize_path(path)
-    text = read_text(source, encoding=encoding, errors=errors)       # BOM tolerant
 
+    # 2. Read and decode (BOM-tolerant)
+    text = read_text(source, encoding=encoding, errors=errors)
+
+    # 3. Parse; a syntax error becomes a card with line and column
+    pairs_hook = partial(reject_repeated_keys, path=source) if reject_duplicate_keys else None
     try:
-        return json.loads(text)
-    except json.JSONDecodeError as caught_exc:
-        raise_json_decode_error(source, caught_exc)                  # a card with line and column
+        return json.loads(
+            text,
+            parse_constant=None if allow_nan else refuse_constant,
+            object_pairs_hook=pairs_hook,
+        )
+    except SimpleException:
+        # The card of a repeated key is a ValueError too and must pass unchanged
+        raise
+    except (ValueError, RecursionError) as caught_exc:
+        raise_json_decode_error(source, caught_exc)
 ```
 
 `json.load` on a plain `utf-8` handle fails with "Unexpected UTF-8 BOM" on files saved by many
 Windows tools — reading through `read_text` avoids that. The path must be a regular file (a
-directory used to raise a raw `IsADirectoryError`). `NaN` is accepted, as in the standard library.
+directory used to raise a raw `IsADirectoryError`). A number such as `1e999` is valid JSON syntax and is read as infinity.
 The whole document is held in memory; streaming large JSON is outside this library's scope.
 
 [▲ Back to top](#-table-of-contents)
@@ -331,10 +390,18 @@ iter_lines("missing.log")                       # raises NotFoundError HERE, not
 **Under the hood:**
 
 ```python
-@validate_call
-def iter_lines(path, *, encoding="utf-8-sig", errors="strict", keep_ends=False) -> Iterator[str]:
-    source = resolve_source_file(path, "read")      # fail early — reported here, not at the first next()
+@validate_call(exception=SimplibsFileError)
+def iter_lines(
+    path: PathLike,
+    *,
+    encoding: EncodingName = "utf-8-sig",
+    errors: EncodingErrors = "strict",
+    keep_ends: bool = False,
+) -> Iterator[str]:
+    # 1. Fail early — a missing file is reported here, not at the first next()
+    source = resolve_source_file(path, "read")
 
+    # 2. Hand back the lazy stream
     return stream_lines(source, encoding=encoding, errors=errors, keep_ends=keep_ends)
 ```
 
@@ -365,7 +432,7 @@ Three small internal helpers (not exported) carry the shared work of the text re
 ```python
 try:
     return data.decode(encoding, errors)
-except UnicodeDecodeError as caught_exc:
+except UnicodeError as caught_exc:
     raise_decode_error(source, encoding, caught_exc)      # a card with the byte offset
 ```
 
@@ -379,7 +446,7 @@ try:
         for line in handle:                                                           # one line at a time
             yield line if keep_ends else strip_line_ending(line)
 
-except UnicodeDecodeError as caught_exc:                  # invalid bytes surface when that part is reached
+except UnicodeError as caught_exc:                  # invalid bytes surface when that part is reached
     raise_decode_error(source, encoding, caught_exc, offset_known=False)
 
 except OSError as caught_exc:                             # an OS failure in the middle of the file

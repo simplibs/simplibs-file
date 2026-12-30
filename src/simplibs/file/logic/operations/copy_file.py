@@ -2,13 +2,15 @@ from pathlib import Path
 from simplibs.path import PathLike, ensure_parent_dir, normalize_path
 from simplibs.validate import validate_call
 # Outers
-from .._common.helpers import resolve_source_file
+from ...exceptions import SimplibsFileError
+from .._validations import raise_destination_exists_error
+from .._commons import resolve_source_file
 # Inners
-from ._helpers import copy_atomically, prepare_destination
+from ._tools import copy_atomically, prepare_destination
 from ._validations import raise_file_transfer_error
 
 
-@validate_call
+@validate_call(exception=SimplibsFileError)
 def copy_file(
     source: PathLike,
     destination: PathLike,
@@ -51,8 +53,12 @@ def copy_file(
 
     # 4. Copy through a draft; an OS failure becomes a card showing both paths
     try:
-        copy_atomically(source_path, destination_path, sync=sync)
+        copy_atomically(source_path, destination_path, overwrite=overwrite, sync=sync)
     except OSError as caught_exc:
+
+        # 4.1 The destination appeared after the check
+        if isinstance(caught_exc, FileExistsError) and not overwrite:
+            raise_destination_exists_error(destination_path, "copy")
         raise_file_transfer_error(source_path, destination_path, "copy", caught_exc)
 
     # 5. The guaranteed copy
@@ -62,13 +68,15 @@ def copy_file(
 _DESIGN_NOTES = """
 # copy_file — an Atomic, Honest Copy
 
-## Fixed From the Old Version
-* **Destination is a file path.** `shutil.copy2(src, folder)` copies INTO the
-  folder, while the old function returned the folder's path — with
-  `overwrite=True` a silent mismatch. An existing directory is now a `StateError`.
+## Purpose
+Copies one file to one file path.
+
+## Safeguards
+* **The destination is a file path.** `shutil.copy2(src, folder)` copies INTO
+  the folder; here an existing directory is a `StateError`.
 * **Atomic** (`copy_atomically`): no truncated copy after an interruption.
 * **Same file refused** instead of truncating it.
-* **Type checked**: a directory as the source is a card, not a raw OSError.
+* A directory as the source is a card, not a raw `OSError`.
 
 ## Content Semantics
 Source and destination are normalized with `normalize_path` (symlinks

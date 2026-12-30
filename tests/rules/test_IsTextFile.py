@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 from simplibs.exception import ParamError, ValidationError
 from simplibs.exception.testing import assert_exception_function, Kwargs
+from simplibs.file import SimplibsFileError
 from simplibs.file.rules import IsTextFile
 from simplibs.path.logic.scanners import collect_paths
 from simplibs.path.rules import HasSuffix
@@ -67,14 +68,14 @@ def test_is_text_file_parameters_are_keyword_only() -> None:
 def test_is_text_file_rejects_an_invalid_sample_size(bad) -> None:
     with pytest.raises(ParamError) as info:
         IsTextFile(sample_size=bad)
-    assert info.value.exception is ValueError
+    assert info.value.exception == (SimplibsFileError, ValueError)
 
 
 @pytest.mark.parametrize("bad", ["rot13", "", "   ", 5, None])
 def test_is_text_file_rejects_an_invalid_encoding(bad) -> None:
     with pytest.raises(ParamError) as info:
         IsTextFile(encoding=bad)
-    assert info.value.exception is ValueError
+    assert info.value.exception == (SimplibsFileError, ValueError)
 
 
 def test_is_text_file_description_is_fixed() -> None:
@@ -171,7 +172,7 @@ def test_is_text_file_card_for_a_usable_path_that_fails(subtests, tmp_path) -> N
             "or its beginning is binary or not valid utf-8)."
         ),
         how_to_fix="Provide a path to a readable text file encoded in utf-8.",
-        exception=ValueError,
+        exception=(SimplibsFileError, ValueError),
         verbose=False,
     )
 
@@ -196,7 +197,7 @@ def test_is_text_file_card_for_a_non_path(subtests) -> None:
         expected="a text file",
         problem="Value 5 of type 'int' is not a string or Path.",
         how_to_fix="Provide a path as a str or a Path object.",
-        exception=TypeError,
+        exception=(SimplibsFileError, TypeError),
         verbose=False,
     )
 
@@ -211,6 +212,6 @@ def test_is_text_file_card_for_a_blank_string(subtests) -> None:
         value="",
         problem="Value '' cannot be used as a path (it is blank or contains a null byte).",
         how_to_fix="Provide a non-blank path without null bytes.",
-        exception=ValueError,
+        exception=(SimplibsFileError, ValueError),
         verbose=False,
     )

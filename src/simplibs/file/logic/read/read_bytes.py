@@ -1,11 +1,12 @@
 from simplibs.path import PathLike
 from simplibs.validate import validate_call
 # Outers
-from .._common.helpers import resolve_source_file
-from .._common.validations import raise_file_access_error
+from ...exceptions import SimplibsFileError
+from .._commons import resolve_source_file
+from .._validations import raise_file_access_error
 
 
-@validate_call
+@validate_call(exception=SimplibsFileError)
 def read_bytes(
     path: PathLike,
 ) -> bytes:
@@ -39,8 +40,8 @@ _DESIGN_NOTES = """
 ## Purpose
 Every text reader reads bytes here and decodes in memory afterwards.
 
-## Changed From the Old Version
-Type and existence checks come from `resolve_source_file`; the read itself
-is guarded (a locked file or a permission problem is an `AccessError` card,
-not a bare `PermissionError`).
+## Guards
+Type and existence checks come from `resolve_source_file`; the read itself is
+guarded (a locked file or a permission problem is an `AccessError` card, not a
+bare `PermissionError`).
 """

@@ -2,12 +2,13 @@ from pathlib import Path
 from simplibs.path import PathLike
 from simplibs.validate import validate_call
 # Outers
+from ...exceptions import SimplibsFileError
 from ...annotations import EncodingErrors, EncodingName, NewlineMode, TextCollection
 # Inners
 from .write_text import write_text
 
 
-@validate_call
+@validate_call(exception=SimplibsFileError)
 def write_aggregated(
     path: PathLike,
     parts: TextCollection,
@@ -76,7 +77,7 @@ library; `write_aggregated` joins arbitrary chunks with an arbitrary separator
 (`"\\n\\n"`, `"\\n---\\n"`, `""`).
 
 ## `trailing_newline=False`
-The exact join is the default (the old behaviour); the flag is opt-in, unlike
+The exact join is the default; the flag is opt-in, unlike
 `write_lines`.
 
 ## `TextCollection`

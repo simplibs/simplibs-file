@@ -3,7 +3,6 @@ from .CopyFile import CopyFile
 from .CopyFileFrom import CopyFileFrom
 from .DeleteFile import DeleteFile
 from .MoveFile import MoveFile
-from .RenameFile import RenameFile
 
 
 _DESIGN_NOTES = """
@@ -22,5 +21,4 @@ Pipeline actions wrapping file manipulation functions (`copy_file`, `move_file`,
 | `CopyFileFrom`| Action| Copies the configured source file to the input destination. |
 | `DeleteFile` | Action | Deletes the file or symlink entry flowing in.               |
 | `MoveFile`   | Action | Moves or renames the input file to the destination.         |
-| `RenameFile` | Action | Backward-compatible alias action wrapping `move_file`.      |
 """

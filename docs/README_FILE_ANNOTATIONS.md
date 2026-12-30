@@ -60,7 +60,7 @@ base type, while `@validate_call` reads the predicate from the metadata and chec
 > functions, so they call the predicates behind `ByteCount` and `EncodingName` directly — and
 > report an unusable parameter as a **`ParamError`** when the rule is built. The annotations
 > raise a **`ValidationError`** at a call or an action's construction. The predicates
-> (`is_byte_count`, `is_text_encoding`) live in the package's private `_helpers` and are not
+> (`is_byte_count`, `is_text_encoding`) live in the package's private `_commons` and are not
 > exported.
 
 ---

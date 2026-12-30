@@ -1,19 +1,21 @@
 from pathlib import Path
 from simplibs.path import PathLike, make_unique_path
-from simplibs.path.tools import is_valid_suffix
+from simplibs.path.shared_api import is_valid_suffix
 from simplibs.validate import validate_call
 # Outers
-from .._common.helpers import resolve_source_file
+from ...exceptions import SimplibsFileError
+from .._commons import resolve_source_file
 # Inners
-from ._helpers import build_timestamp, copy_atomically
+from ._tools import build_timestamp, copy_atomically
 from ._validations import (
     raise_file_transfer_error,
     raise_invalid_suffix_error,
     raise_same_file_error,
 )
+from ._constants import MAX_BACKUP_NAME_ATTEMPTS
 
 
-@validate_call
+@validate_call(exception=SimplibsFileError)
 def backup_file(
     path: PathLike,
     *,
@@ -59,41 +61,45 @@ def backup_file(
     if candidate == source:
         raise_same_file_error(source, "backup")
 
-    # 5. Two backups within one second must not overwrite each other
-    backup_path = make_unique_path(candidate)
+    # 5. Publish exclusively under the first free name; a name taken in the meantime moves on to the next
+    attempt = 0
+    while True:
+        attempt += 1
+        backup_path = make_unique_path(candidate)
+        try:
+            copy_atomically(source, backup_path, overwrite=False, sync=sync)
+        except OSError as caught_exc:
+            if isinstance(caught_exc, FileExistsError) and attempt < MAX_BACKUP_NAME_ATTEMPTS:
+                continue
+            raise_file_transfer_error(source, backup_path, "backup", caught_exc)
 
-    # 6. Copy through a draft
-    try:
-        copy_atomically(source, backup_path, sync=sync)
-    except OSError as caught_exc:
-        raise_file_transfer_error(source, backup_path, "backup", caught_exc)
-
-    # 7. The finished backup
-    return backup_path
+        # 6. The finished backup
+        return backup_path
 
 
 _DESIGN_NOTES = """
 # backup_file — a Backup That Cannot Be Half-Made or Overwritten
 
-## Fixed From the Old Version
-* **No silent overwrite.** The stamp has a one-second resolution; two backups in
-  the same second got the same name and `copy2` replaced the first.
-  `make_unique_path` turns the second into `... (1)`.
-* **Atomic.** An interrupted `shutil.copy2` left a truncated `.bak` that looked
-  like a real backup — the worst failure a backup can have.
+## Purpose
+A copy next to the file that is complete or does not exist.
+
+## Safeguards
+* **No silent overwrite.** The stamp has a one-second resolution;
+  `make_unique_path` turns a second backup in that second into `... (1)`.
+* **Atomic.** A truncated `.bak` that looks like a real backup is the worst
+  failure a backup can have.
 * **Suffix validated** (`is_valid_suffix`), and `timestamp=False` with
   `suffix=""` (a "backup" equal to the source) is a `ParamError`.
 * **Testable clock** via `build_timestamp`.
-* Type checked: a directory is a card, not a raw OSError.
+* A directory as the source is a card, not a raw `OSError`.
 
 ## Name Shape
-`<stem>[_<timestamp>]<extension><suffix>` — unchanged from the old version, so
-existing backups keep the same look.
+`<stem>[_<timestamp>]<extension><suffix>`.
 
 ## Where the Backup Lives
 Next to the REAL file: the source is normalized with symlinks resolved.
 
 ## Race
-`make_unique_path` only looks; between its answer and the swap another process
-could create that name. Accepted (documented), as for `overwrite=False` elsewhere.
+`make_unique_path` only looks, so the copy is published exclusively; a name
+taken in the meantime leads to the next free one.
 """

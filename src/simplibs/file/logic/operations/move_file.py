@@ -3,26 +3,28 @@ from pathlib import Path
 from simplibs.path import PathLike, ensure_parent_dir, normalize_entry_path
 from simplibs.validate import validate_call
 # Outers
-from .._common.validations import (
+from ...exceptions import SimplibsFileError
+from .._validations import (
     raise_file_access_error,
     raise_file_not_found_error,
     raise_not_a_file_error,
 )
-from .._common.helpers import replace_with_retry
+from .._commons import replace_with_retry, sync_file, sync_folder
 # Inners
 from ._validations import raise_file_transfer_error
-from ._helpers import (
+from ._tools import (
     is_cross_device_error,
     move_across_devices,
-    prepare_destination
+    prepare_destination,
 )
 
-@validate_call
+@validate_call(exception=SimplibsFileError)
 def move_file(
     source: PathLike,
     destination: PathLike,
     *,
     overwrite: bool = False,
+    sync: bool = False,
 ) -> Path:
     """Move or rename a file — across folders and across devices.
 
@@ -33,6 +35,8 @@ def move_file(
         source: The file (or symlink) to move.
         destination: The new FILE path. Its folder is created if missing.
         overwrite: If False (default), an existing destination raises.
+        sync: Force the data and the renamed entries to stable storage. A move to
+            another device is ALWAYS flushed, because it removes the source.
 
     Returns:
         The normalized destination `Path`.
@@ -66,8 +70,10 @@ def move_file(
     # 4. Guarantee the destination's folder
     ensure_parent_dir(destination_path)
 
-    # 5. One atomic rename
+    # 5. One atomic rename (with `sync`, the data is flushed first)
     try:
+        if sync and not source_path.is_symlink():
+            sync_file(source_path)
         replace_with_retry(source_path, destination_path)
     except OSError as caught_exc:
 
@@ -81,6 +87,11 @@ def move_file(
         except OSError as fallback_exc:
             raise_file_transfer_error(source_path, destination_path, "move", fallback_exc)
 
+    # 5.3 A rename is durable once both folders are flushed
+    if sync:
+        sync_folder(destination_path.parent)
+        sync_folder(source_path.parent)
+
     # 6. The new location
     return destination_path
 
@@ -88,21 +99,23 @@ def move_file(
 _DESIGN_NOTES = """
 # move_file — Rename and Move, Everywhere
 
-## Renamed From `rename_file`
-It always moved files, and the new name says so. `rename_file` stays as an alias.
+## Purpose
+One function for moving and renaming.
 
-## Fixed From the Old Version
-* **Entry semantics.** `normalize_path` followed symlinks, so moving `link`
-  moved the TARGET. `normalize_entry_path` keeps the link as the thing moved.
-* **Across devices.** `os.replace` between `G:` and `C:` failed (`WinError 17`,
-  `EXDEV`) although the docstring promised "or move". Now it falls back to an
-  atomic copy followed by removing the source (`move_across_devices`).
+## Safeguards
+* **Entry semantics.** `normalize_entry_path` keeps a link as the thing moved.
+* **Across devices** (`EXDEV`, `WinError 17`) it falls back to an atomic copy
+  followed by removing the source (`move_across_devices`).
 * **Case-only rename on Windows** (`a.txt` -> `A.txt`) is allowed (see `prepare_destination`).
 * **Windows locks** are retried like in `commit_draft` (`replace_with_retry`).
 * A directory as the source is a clear card.
 
-## No `sync`
-A same-device rename has no data to flush; a power-loss guarantee for the
-rename itself would need a folder `fsync` that Windows does not offer. The
-parameter would promise more than it can keep.
+## `sync`
+The source data is flushed before the rename, both folders after it (Windows
+cannot flush a folder; a read-only file is skipped there). Across devices the
+copy is ALWAYS flushed before the source is removed, whatever `sync` says.
+
+## `overwrite=False`
+A fail-fast check, not a reservation: another process can create the
+destination between the check and the rename.
 """

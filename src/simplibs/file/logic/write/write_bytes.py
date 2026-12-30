@@ -4,13 +4,14 @@ from simplibs.exception import SimpleException
 from simplibs.path import PathLike
 from simplibs.validate import validate_call
 # Outers
-from .._common.validations import raise_destination_exists_error, raise_file_access_error
+from ...exceptions import SimplibsFileError
+from .._validations import raise_destination_exists_error, raise_file_access_error
 from ..safe_writer import SafeFileWriter
 # Inners
-from ._helpers import prepare_write_target
+from ._tools import prepare_write_target
 
 
-@validate_call
+@validate_call(exception=SimplibsFileError)
 def write_bytes(
     path: PathLike,
     data: bytes | bytearray | memoryview,
@@ -43,10 +44,14 @@ def write_bytes(
     # 1. Normalize, refuse a directory, honour overwrite, create the folder
     target = prepare_write_target(path, "write", overwrite=overwrite)
 
+    # A view with gaps (e.g. `view[::2]`) cannot be written directly
+    if isinstance(data, memoryview) and not data.c_contiguous:
+        data = data.tobytes()
+
     # 2. Safe path — draft and swap
     if use_draft:
         try:
-            with SafeFileWriter(target, mode="wb", sync=sync) as handle:
+            with SafeFileWriter(target, mode="wb", overwrite=overwrite, sync=sync, _validate_call=False) as handle:
                 handle.write(data)
 
         # 2.1 A card the writer already built passes through untouched
@@ -80,13 +85,13 @@ _DESIGN_NOTES = """
 ## Purpose
 Every writer of the library ends here. Text, lines, aggregated text and JSON
 are encoded to bytes IN MEMORY first, then handed to this function — so the
-draft logic exists exactly once (it used to be copied into five functions) and
-a conversion error can never leave a half-written file.
+draft logic exists exactly once and a
+conversion error can never leave a half-written file.
 
 ---
 
 ## 1. Parameters
-* `overwrite=True` — now on every writer, not only on copy/move.
+* `overwrite=True` — the same on every writer.
 * `use_draft=True` — safe by default; `False` is the fast, in-place option.
 * `sync=False` — durability against power loss on request.
 
@@ -100,9 +105,8 @@ themselves be `OSError` subclasses (they keep the caught exception type); they
 must not be caught by `except OSError` and wrapped a second time.
 
 ## 4. `overwrite=False` With a Draft
-The existence check is a fail-fast message, not a guarantee: `os.replace`
-overwrites silently if the file appears in the last millisecond. Direct mode
-is exact (`"xb"`).
+The writer publishes exclusively (`publish_exclusively`), so a file that
+appears after the check is not replaced. Direct mode uses `"xb"`.
 
 ## Accepted Data
 `bytes`, `bytearray` and `memoryview` — any of them goes straight into

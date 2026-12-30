@@ -1,6 +1,6 @@
 from typing import Annotated
-# Inners
-from ._helpers import is_byte_count
+# Outers
+from .._commons import is_byte_count
 
 
 ByteCount = Annotated[int, is_byte_count]

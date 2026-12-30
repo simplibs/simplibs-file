@@ -1,6 +1,8 @@
 from pathlib import Path
 from typing import NoReturn
 from simplibs.exception import ParamError
+# Outers
+from ....exceptions import SimplibsFileError
 
 
 def raise_same_file_error(
@@ -25,7 +27,7 @@ def raise_same_file_error(
             "Choose another destination path.",
             "Check whether a symlink makes two different-looking paths point to one file.",
         ),
-        exception=ValueError,
+        exception=(SimplibsFileError, ValueError),
     )
 
 
@@ -33,7 +35,7 @@ _DESIGN_NOTES = """
 # raise_same_file_error — Source Equals Destination
 
 ## Purpose
-Copying a file onto itself would truncate it in the old implementation.
+Copying a file onto itself would truncate it.
 The comparison is made on normalized paths (symlinks resolved), so a link
 and its target count as the same file.
 

@@ -1,7 +1,7 @@
 from collections.abc import Collection
 from typing import Annotated
-# Inners
-from ._helpers import is_text_collection
+# Outers
+from .._commons import is_text_collection
 
 
 TextCollection = Annotated[Collection[str], is_text_collection]

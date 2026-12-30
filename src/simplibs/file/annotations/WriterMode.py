@@ -9,7 +9,7 @@ _DESIGN_NOTES = """
 # WriterMode — the Four Modes That Make Sense
 
 ## Purpose
-The old `mode: str` accepted `"x"` and `"r+"` and silently behaved as `"w"`.
+A plain `str` mode would accept `"x"` and `"r+"` and silently behave as `"w"`.
 A literal of exactly the supported modes turns that into an immediate,
 readable error.
 

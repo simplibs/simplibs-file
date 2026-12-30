@@ -67,10 +67,12 @@ def test_read_json_passes_its_configuration_to_the_function(tmp_path, options, r
     assert ReadJson(**options)(target) == expected
 
 
-def test_read_json_accepts_nan_like_the_standard_library(tmp_path) -> None:
+def test_read_json_accepts_nan_only_when_asked(tmp_path) -> None:
     target = tmp_path / "nan.json"
     target.write_bytes(b"[NaN]")
-    assert math.isnan(ReadJson()(target)[0])
+    with pytest.raises(ConversionError):
+        ReadJson()(target)
+    assert math.isnan(ReadJson(allow_nan=True)(target)[0])
 
 
 def test_read_json_runs_asynchronously(tmp_path) -> None:

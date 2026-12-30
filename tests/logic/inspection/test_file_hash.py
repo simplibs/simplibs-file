@@ -39,7 +39,6 @@ def test_file_hash_matches_hashlib_for_every_algorithm(tmp_path: Path, algorithm
 
 
 def test_file_hash_of_empty_file_is_the_known_empty_digest(tmp_path: Path) -> None:
-    """The empty file has the well-known digests."""
     file = _write(tmp_path / "empty.bin", b"")
 
     assert file_hash(file) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -90,7 +89,6 @@ def test_file_hash_accepts_string_path(tmp_path: Path) -> None:
 
 
 def test_file_hash_follows_symlink(tmp_path: Path, symlink_or_skip) -> None:
-    """A symlink is followed, the CONTENT is hashed."""
     real = _write(tmp_path / "real.bin", b"content")
     link = tmp_path / "link.bin"
     symlink_or_skip(link, real)
@@ -130,7 +128,6 @@ def test_file_hash_declares_legacy_algorithms_as_not_for_security(
 # ----------------------------------------------------------------------
 
 def test_file_hash_missing_file_raises_not_found(tmp_path: Path) -> None:
-    """A missing file is NotFoundError."""
     with pytest.raises(NotFoundError) as info:
         file_hash(tmp_path / "missing.bin")
 
@@ -138,7 +135,6 @@ def test_file_hash_missing_file_raises_not_found(tmp_path: Path) -> None:
 
 
 def test_file_hash_directory_raises_state_error(tmp_path: Path) -> None:
-    """A directory cannot be hashed."""
     with pytest.raises(StateError) as info:
         file_hash(tmp_path)
 

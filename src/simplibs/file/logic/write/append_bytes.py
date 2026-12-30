@@ -4,13 +4,14 @@ from simplibs.exception import SimpleException
 from simplibs.path import PathLike
 from simplibs.validate import validate_call
 # Outers
-from .._common.validations import raise_file_access_error
+from ...exceptions import SimplibsFileError
+from .._validations import raise_file_access_error
 from ..safe_writer import SafeFileWriter
 # Inners
-from ._helpers import prepare_write_target
+from ._tools import prepare_write_target
 
 
-@validate_call
+@validate_call(exception=SimplibsFileError)
 def append_bytes(
     path: PathLike,
     data: bytes | bytearray | memoryview,
@@ -40,10 +41,14 @@ def append_bytes(
     # 1. Normalize, refuse a directory, create the folder (appending never conflicts with an existing file)
     target = prepare_write_target(path, "append")
 
+    # A view with gaps (e.g. `view[::2]`) cannot be written directly
+    if isinstance(data, memoryview) and not data.c_contiguous:
+        data = data.tobytes()
+
     # 2. Safe path — the draft starts as a copy of the existing content
     if use_draft:
         try:
-            with SafeFileWriter(target, mode="ab", sync=sync) as handle:
+            with SafeFileWriter(target, mode="ab", sync=sync, _validate_call=False) as handle:
                 handle.write(data)
 
         # 2.1 A card the writer already built passes through untouched

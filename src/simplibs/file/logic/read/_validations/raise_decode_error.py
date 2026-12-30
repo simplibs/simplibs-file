@@ -1,12 +1,14 @@
 from pathlib import Path
 from typing import NoReturn
 from simplibs.exception import ConversionError
+# Outers
+from ....exceptions import SimplibsFileError
 
 
 def raise_decode_error(
     path: Path,
     encoding: str,
-    caught_exc: UnicodeDecodeError,
+    caught_exc: UnicodeError,
     *,
     offset_known: bool = True,
 ) -> NoReturn:
@@ -21,13 +23,15 @@ def raise_decode_error(
     """
 
     # 1. Say where only when the position is a real position in the file
+    #    (a plain UnicodeError, e.g. UTF-16 without a BOM, carries neither position nor reason)
+    reason = getattr(caught_exc, "reason", str(caught_exc))
     where = (
-        f"Invalid data at byte offset {caught_exc.start}: {caught_exc.reason}."
-        if offset_known
-        else f"Invalid data found while reading the file: {caught_exc.reason}."
+        f"Invalid data at byte offset {caught_exc.start}: {reason}."
+        if offset_known and isinstance(caught_exc, UnicodeDecodeError)
+        else f"Invalid data found while reading the file: {reason}."
     )
 
-    # 2. Raise structured ConversionError wrapping the UnicodeDecodeError
+    # 2. Raise structured ConversionError wrapping the decoding error
     raise ConversionError(
         error_name="FILE_DECODE_FAILED",
         label=f"file '{path}'",
@@ -42,7 +46,7 @@ def raise_decode_error(
             "Use errors='replace' to read it with substitution characters instead of failing.",
             "If the file is binary, read it with read_bytes().",
         ),
-        exception=UnicodeDecodeError,
+        exception=(SimplibsFileError, caught_exc),
     )
 
 
@@ -50,8 +54,8 @@ _DESIGN_NOTES = """
 # raise_decode_error — Bytes That Are Not Text
 
 ## Purpose
-`UnicodeDecodeError` is a `ValueError`, so the old `except OSError` never
-caught it and a bare traceback leaked. The card names the encoding and the
+`UnicodeDecodeError` is a `ValueError`, so an `except OSError` never
+catches it and a bare traceback would leak. The card names the encoding and the
 byte offset where decoding stopped.
 
 ## `offset_known`

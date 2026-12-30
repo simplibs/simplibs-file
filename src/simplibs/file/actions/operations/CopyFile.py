@@ -1,5 +1,6 @@
 from simplibs.actions import create_action
 # Outers
+from ...exceptions import SimplibsFileError
 from ...logic.operations import copy_file
 
 
@@ -7,6 +8,7 @@ CopyFile = create_action(
     copy_file,
     main_param="source",
     class_name="CopyFile",
+    exception=SimplibsFileError,
 )
 """Action wrapping `copy_file` — copies the file flowing in to the configured `destination`."""
 

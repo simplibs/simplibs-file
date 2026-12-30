@@ -2,12 +2,13 @@ import hashlib
 from simplibs.path import PathLike
 from simplibs.validate import validate_call
 # Outers
+from ...exceptions import SimplibsFileError
 from ...annotations import ByteCount, HashAlgorithm
-from .._common.helpers import resolve_source_file
-from .._common.validations import raise_file_access_error
+from .._commons import resolve_source_file
+from .._validations import raise_file_access_error
 
 
-@validate_call
+@validate_call(exception=SimplibsFileError)
 def file_hash(
     path: PathLike,
     *,

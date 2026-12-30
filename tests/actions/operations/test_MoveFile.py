@@ -95,9 +95,10 @@ def test_move_file_moves_a_symlink_as_a_link(tmp_path, symlink_or_skip) -> None:
     assert target.read_text() == "x"
 
 
-def test_move_file_has_no_sync_parameter(tmp_path) -> None:
-    with pytest.raises(TypeError):
-        MoveFile(destination=tmp_path / "x.txt", sync=True)
+def test_move_file_offers_the_sync_parameter(tmp_path) -> None:
+    source = tmp_path / "a.txt"
+    source.write_text("x", encoding="utf-8")
+    assert MoveFile(destination=tmp_path / "x.txt", sync=True)(source).read_text(encoding="utf-8") == "x"
 
 
 def test_move_file_runs_asynchronously(tmp_path) -> None:

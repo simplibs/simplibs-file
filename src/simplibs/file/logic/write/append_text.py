@@ -2,13 +2,14 @@ from pathlib import Path
 from simplibs.path import PathLike, normalize_path
 from simplibs.validate import validate_call
 # Outers
+from ...exceptions import SimplibsFileError
 from ...annotations import EncodingErrors, EncodingName, NewlineMode
 # Inners
-from ._helpers import drop_redundant_bom, encode_text
+from ._tools import drop_redundant_bom, encode_text
 from .append_bytes import append_bytes
 
 
-@validate_call
+@validate_call(exception=SimplibsFileError)
 def append_text(
     path: PathLike,
     text: str,
@@ -59,7 +60,7 @@ _DESIGN_NOTES = """
 The text face of `append_bytes`.
 
 ## `use_draft=False` by Default
-Changed from the old `True`: a draft append copies the whole existing file on
+A draft append copies the whole existing file on
 every call. Documented in the parameter; opt in with `use_draft=True`.
 
 ## BOM Handling

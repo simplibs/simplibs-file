@@ -2,9 +2,22 @@
 .venv/
 venv/
 
-# Internal documentation
-__DOC__/
-__NEW__/
+# Internal documentation and scratch folder, in the root only (never committed)
+/__DOC__/
+
+# A backup of a folder while working; the older backups lie inside it (never committed)
+_old/
+
+# The tools of `__DOC__/_tools/` when they are copied into the root of the library (never committed): each by its whole name
+/_create_files.py
+/_create_files_test.txt
+/_create_code_zip.py
+/_fix_line_endings.py
+/_create_batch.py
+/_create_bare_batch.py
+
+# The batches the tools make (`<folder name>_batch.txt` and `<folder name>_bare_batch.txt`, also `_create_files_batch.txt`): they hold the whole code, so never committed; the root only
+/*_batch.txt
 
 # Python cache
 **/__pycache__/
@@ -12,19 +25,28 @@ __NEW__/
 *.pyo
 *.pyd
 
-# Build artifacts
-dist/
-build/
+# Build artifacts (`dist/` and `build/` only in the root: a library may have a package of that name)
+/dist/
+/build/
 *.egg-info/
+*.whl
+
+# Archives (the code zip made by the packing script; a zip that belongs to the library: comment this line out)
+*.zip
 
 # PyCharm
 .idea/
 
 # Pytest cache
 .pytest_cache/
+# Type checker, linter and Node caches
+.mypy_cache/
+.ruff_cache/
+node_modules/
 
 # Coverage
 .coverage
+.coverage.*
 htmlcov/
 
 # OS specific

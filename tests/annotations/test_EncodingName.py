@@ -3,7 +3,7 @@ import pytest
 from simplibs.rules import IsTyping
 from simplibs.validate.testing import assert_type_contract
 from simplibs.file.annotations import EncodingName
-from simplibs.file.annotations._helpers import is_text_encoding
+from simplibs.file._commons import is_text_encoding
 
 
 @pytest.mark.parametrize("value", ["utf-8", "utf-8-sig", "utf-16", "ascii", "latin-1", "cp1250"])

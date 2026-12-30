@@ -109,7 +109,6 @@ def test_read_lines_accepts_string_path(tmp_path: Path) -> None:
 
 
 def test_read_lines_missing_file_raises_not_found(tmp_path: Path) -> None:
-    """A missing file is NotFoundError."""
     with pytest.raises(NotFoundError) as info:
         read_lines(tmp_path / "missing.txt")
 
@@ -117,7 +116,6 @@ def test_read_lines_missing_file_raises_not_found(tmp_path: Path) -> None:
 
 
 def test_read_lines_directory_raises_state_error(tmp_path: Path) -> None:
-    """A directory is not a file."""
     with pytest.raises(StateError) as info:
         read_lines(tmp_path)
 

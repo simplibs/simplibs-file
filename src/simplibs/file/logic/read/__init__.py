@@ -24,4 +24,6 @@ Plain imports, no `__all__` — the package root decides what is public.
 | `read_json` | Function | Reads a file and parses its content as JSON.                    |
 | `read_lines`| Function | Reads a file as a list of lines with exact endings.             |
 | `read_text` | Function | Reads the full text of a file with normalized newlines.         |
+| `_tools` | Folder | Small steps the logic calls. |
+| `_validations` | Folder | Error raisers of this folder. |
 """

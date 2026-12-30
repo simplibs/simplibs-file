@@ -29,4 +29,6 @@ Plain imports, no `__all__` — the package root decides what is public.
 | `write_json`      | Function | Serializes a value to JSON and writes it to a file.             |
 | `write_lines`     | Function | Writes a collection of lines to a file, one per line.           |
 | `write_text`      | Function | Encodes text in memory and writes it to a file.                 |
+| `_tools` | Folder | Small steps the logic calls. |
+| `_validations` | Folder | Error raisers of this folder. |
 """

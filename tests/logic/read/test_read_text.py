@@ -10,7 +10,6 @@ def _write(path: Path, data: bytes) -> Path:
 
 
 def test_read_text_reads_utf8(tmp_path: Path) -> None:
-    """Plain UTF-8 text."""
     file = _write(tmp_path / "a.txt", "žluťoučký kůň\n".encode("utf-8"))
 
     assert read_text(file) == "žluťoučký kůň\n"
@@ -110,7 +109,6 @@ def test_read_text_accepts_string_path(tmp_path: Path) -> None:
 
 
 def test_read_text_missing_file_raises_not_found(tmp_path: Path) -> None:
-    """A missing file is NotFoundError."""
     with pytest.raises(NotFoundError) as info:
         read_text(tmp_path / "missing.txt")
 
@@ -118,7 +116,6 @@ def test_read_text_missing_file_raises_not_found(tmp_path: Path) -> None:
 
 
 def test_read_text_directory_raises_state_error(tmp_path: Path) -> None:
-    """A directory is not a file."""
     with pytest.raises(StateError) as info:
         read_text(tmp_path)
 

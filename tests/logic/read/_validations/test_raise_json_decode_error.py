@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 from simplibs.exception.testing import assert_exception_function
 from simplibs.exception import ConversionError
+from simplibs.file import SimplibsFileError
 from simplibs.file.logic.read._validations import raise_json_decode_error
 
 
@@ -41,7 +42,7 @@ def test_raise_json_decode_error_contract(subtests, source, path) -> None:
             f"Check the JSON syntax near line {caught_exc.lineno}, column {caught_exc.colno}.",
             "JSON allows no comments, no trailing commas and only double-quoted strings.",
         ),
-        exception=json.JSONDecodeError,
+        exception=(SimplibsFileError, caught_exc),
         verbose=False,
     )
 

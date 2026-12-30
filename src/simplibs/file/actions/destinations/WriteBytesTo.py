@@ -1,5 +1,6 @@
 from simplibs.actions import create_action
 # Outers
+from ...exceptions import SimplibsFileError
 from ...logic.write import write_bytes
 
 
@@ -7,6 +8,7 @@ WriteBytesTo = create_action(
     write_bytes,
     main_param="path",
     class_name="WriteBytesTo",
+    exception=SimplibsFileError,
 )
 """Action wrapping `write_bytes` — writes the configured `data` to the path flowing in."""
 

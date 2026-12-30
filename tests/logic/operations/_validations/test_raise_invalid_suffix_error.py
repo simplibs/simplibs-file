@@ -1,6 +1,7 @@
 import pytest
 from simplibs.exception.testing import assert_exception_function
 from simplibs.exception import ParamError
+from simplibs.file import SimplibsFileError
 from simplibs.file.logic.operations._validations import raise_invalid_suffix_error
 
 
@@ -29,7 +30,7 @@ def test_raise_invalid_suffix_error_contract(subtests, suffix, operation) -> Non
             "Start the suffix with a dot, e.g. '.bak'.",
             "Do not use '/', '\\' or null characters in it.",
         ),
-        exception=ValueError,
+        exception=(SimplibsFileError, ValueError),
         verbose=False,
     )
 

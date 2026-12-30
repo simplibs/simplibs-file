@@ -1,5 +1,7 @@
 from typing import Any, NoReturn
 from simplibs.exception import ParamError
+# Outers
+from ...exceptions import SimplibsFileError
 
 
 def raise_rule_param_invalid_error(
@@ -28,7 +30,7 @@ def raise_rule_param_invalid_error(
         problem=f"Invalid value {value!r} for parameter '{param_name}' of {rule_name}.",
         expected=expected,
         how_to_fix=f"Pass {expected} as '{param_name}'.",
-        exception=exception,
+        exception=(SimplibsFileError, exception),
     )
 
 

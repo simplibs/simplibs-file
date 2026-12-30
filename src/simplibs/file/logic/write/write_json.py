@@ -5,13 +5,14 @@ from typing import Any
 from simplibs.path import PathLike, normalize_path
 from simplibs.validate import validate_call
 # Outers
-from ...annotations import EncodingName, NewlineMode
+from ...exceptions import SimplibsFileError
+from ...annotations import EncodingErrors, EncodingName, NewlineMode
 # Inners
 from .write_text import write_text
 from ._validations import raise_json_encode_error
 
 
-@validate_call
+@validate_call(exception=SimplibsFileError)
 def write_json(
     path: PathLike,
     data: Any,
@@ -23,6 +24,7 @@ def write_json(
     default: Callable[[Any], Any] | None = None,
     trailing_newline: bool = True,
     encoding: EncodingName = "utf-8",
+    errors: EncodingErrors = "strict",
     newline: NewlineMode = "\n",
     overwrite: bool = True,
     use_draft: bool = True,
@@ -46,6 +48,7 @@ def write_json(
             something it can (called like `json.dumps(default=...)`).
         trailing_newline: If True (default), the file ends with a line ending.
         encoding: The text encoding. Defaults to `"utf-8"`.
+        errors: How to treat characters the encoding cannot hold.
         newline: The line ending written for every `"\\n"` (`None` for the platform's own).
         overwrite: If False, an existing file raises instead of being replaced.
         use_draft: Atomic draft-and-swap write (default) or an in-place write.
@@ -84,6 +87,7 @@ def write_json(
         target,
         text,
         encoding=encoding,
+        errors=errors,
         newline=newline,
         overwrite=overwrite,
         use_draft=use_draft,
@@ -100,23 +104,22 @@ The JSON face of `write_text`.
 ---
 
 ## 1. Serialize Into Memory
-The old `json.dump(data, handle)` wrote in chunks, so a `TypeError` in the
-middle of a large structure left a half-written (invalid) file when
-`use_draft=False`. `json.dumps` first means the file is touched only by a
-complete document.
+`json.dumps` first means the file is touched only by a complete document.
+`json.dump(data, handle)` writes in chunks, so an unserializable value deep in
+a structure would leave an invalid file with `use_draft=False`.
 
+## 2. Defaults
 ## 2. Changed Defaults
 * `ensure_ascii=False` — Czech and other text stays readable instead of `\\u010d`.
 * `allow_nan=False` — `NaN` is not JSON; most parsers reject it. Fail loudly
   at write time rather than produce a file other tools cannot read.
 * `trailing_newline=True` — a text file ends with a line ending.
 
-## 3. New Options
+## 3. Options
 `sort_keys` (reproducible output, clean diffs), `default` (custom types),
 `indent` as `int | str`.
 
-## 4. `errors` Is Not Offered
-JSON is almost always UTF-8, where nothing is unencodable. For another
-encoding an unencodable character is a real error and a `ConversionError`
-card is the right answer.
+## 4. `errors`
+The same parameter as in `write_text` and `read_json`; it matters only for an
+encoding that cannot hold every character.
 """

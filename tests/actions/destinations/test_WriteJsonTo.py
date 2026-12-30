@@ -87,10 +87,9 @@ def test_write_json_to_unserializable_data_fails_when_it_runs_and_writes_nothing
     assert not target.exists()
 
 
-def test_write_json_to_has_no_errors_parameter() -> None:
-    assert "errors" not in inspect.signature(WriteJsonTo.__init__).parameters
-    with pytest.raises(TypeError):
-        WriteJsonTo(data={}, errors="strict")
+def test_write_json_to_offers_the_errors_parameter() -> None:
+    assert "errors" in inspect.signature(WriteJsonTo.__init__).parameters
+    WriteJsonTo(data={}, errors="replace")
 
 
 @pytest.mark.parametrize("use_draft", [True, False])

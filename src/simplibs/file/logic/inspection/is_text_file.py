@@ -3,10 +3,11 @@ from simplibs.exception import SimpleException
 from simplibs.path import PathLike, normalize_path
 from simplibs.validate import validate_call
 # Outers
+from ...exceptions import SimplibsFileError
 from ...annotations import ByteCount, EncodingName
 
 
-@validate_call
+@validate_call(exception=SimplibsFileError)
 def is_text_file(
     path: PathLike,
     *,
@@ -49,7 +50,7 @@ def is_text_file(
     decoder = codecs.getincrementaldecoder(encoding)(errors="strict")
     try:
         text = decoder.decode(sample, final=len(sample) < sample_size)
-    except UnicodeDecodeError:
+    except UnicodeError:
         return False
 
     # 4. A NUL character is the classic mark of binary content (a NUL BYTE is fine in UTF-16/32 text)

@@ -20,7 +20,6 @@ def _file(path: Path, data: bytes = b"content") -> Path:
 # ----------------------------------------------------------------------
 
 def test_delete_file_removes_the_file(tmp_path: Path) -> None:
-    """The file is gone."""
     file = _file(tmp_path / "a.txt")
 
     delete_file(file)
@@ -48,7 +47,6 @@ def test_delete_file_accepts_string_path(tmp_path: Path) -> None:
 
 
 def test_delete_file_empty_file(tmp_path: Path) -> None:
-    """An empty file is a file."""
     file = _file(tmp_path / "empty.txt", b"")
 
     delete_file(file)
@@ -208,10 +206,24 @@ def test_delete_file_permission_error_without_force_is_an_access_error(tmp_path:
     assert file.exists()
 
 
+def _pretend_windows(monkeypatch, modes: list | None = None) -> None:
+    """Run the Windows-only branch of `force` on any system, recording the chmod calls."""
+    def chmod(path, mode):
+        if modes is not None:
+            modes.append(mode)
+
+    monkeypatch.setattr(MODULE, "os", SimpleNamespace(path=os.path, name="nt", chmod=chmod))
+
+
+def _refuse(self, *args, **kwargs):
+    raise PermissionError("still locked")
+
+
 def test_delete_file_force_clears_the_flag_and_tries_once_more(tmp_path: Path, monkeypatch) -> None:
     """On Windows a read-only file cannot be deleted until the flag is cleared."""
     file = _file(tmp_path / "a.txt")
     calls = _unlink_failing_first(monkeypatch, PermissionError("read-only"))
+    _pretend_windows(monkeypatch)
 
     delete_file(file, force=True)
 
@@ -236,17 +248,15 @@ def test_delete_file_force_that_still_fails_is_an_access_error(tmp_path: Path, m
 
 
 def test_delete_file_force_does_not_touch_the_flag_of_a_symlink_target(tmp_path: Path, monkeypatch, symlink_or_skip) -> None:
-    """The flag of a symlink's TARGET is never touched."""
     real = _file(tmp_path / "real.txt")
     link = tmp_path / "link.txt"
     symlink_or_skip(link, real)
-    chmod_calls: list[Path] = []
-    monkeypatch.setattr(
-        MODULE, "os", SimpleNamespace(path=os.path, chmod=lambda path, mode: chmod_calls.append(path)),
-    )
+    chmod_calls: list[int] = []
+    _pretend_windows(monkeypatch, chmod_calls)
     _unlink_failing_first(monkeypatch, PermissionError("locked"))
 
-    delete_file(link, force=True)
+    with pytest.raises(AccessError):
+        delete_file(link, force=True)
 
     assert chmod_calls == []
     assert real.exists()
@@ -256,12 +266,56 @@ def test_delete_file_force_makes_the_file_writable_before_the_retry(tmp_path: Pa
     """The flag is cleared with S_IWRITE."""
     file = _file(tmp_path / "a.txt")
     modes: list[int] = []
-    monkeypatch.setattr(MODULE, "os", SimpleNamespace(path=os.path, chmod=lambda path, mode: modes.append(mode)))
+    _pretend_windows(monkeypatch, modes)
     _unlink_failing_first(monkeypatch, PermissionError("read-only"))
 
     delete_file(file, force=True)
 
     assert modes == [stat.S_IWRITE]
+
+
+def test_delete_file_force_restores_the_mode_when_the_retry_fails_too(tmp_path: Path, monkeypatch) -> None:
+    """A failed deletion leaves the file as it was."""
+    file = _file(tmp_path / "a.txt")
+    original = stat.S_IMODE(file.stat().st_mode)
+    modes: list[int] = []
+    _pretend_windows(monkeypatch, modes)
+    monkeypatch.setattr(Path, "unlink", _refuse)
+
+    with pytest.raises(AccessError):
+        delete_file(file, force=True)
+
+    assert modes == [stat.S_IWRITE, original]
+
+
+def test_delete_file_force_survives_a_mode_that_cannot_be_restored(tmp_path: Path, monkeypatch) -> None:
+    """The card of the failed deletion is reported, not the failure of the restore."""
+    file = _file(tmp_path / "a.txt")
+    modes: list[int] = []
+
+    def chmod(path, mode):
+        modes.append(mode)
+        if len(modes) > 1:
+            raise OSError("no")
+
+    monkeypatch.setattr(MODULE, "os", SimpleNamespace(path=os.path, name="nt", chmod=chmod))
+    monkeypatch.setattr(Path, "unlink", _refuse)
+
+    with pytest.raises(AccessError):
+        delete_file(file, force=True)
+
+
+def test_delete_file_force_outside_windows_never_changes_the_mode(tmp_path: Path, monkeypatch) -> None:
+    """There the refusal comes from the folder; a chmod would only damage the file."""
+    file = _file(tmp_path / "a.txt")
+    modes: list[int] = []
+    monkeypatch.setattr(MODULE, "os", SimpleNamespace(path=os.path, name="posix", chmod=lambda path, mode: modes.append(mode)))
+    monkeypatch.setattr(Path, "unlink", _refuse)
+
+    with pytest.raises(AccessError):
+        delete_file(file, force=True)
+
+    assert modes == []
 
 
 @pytest.mark.windows_only("read-only files cannot be deleted on Windows")
@@ -304,3 +358,21 @@ def test_delete_file_refused_existence_check_is_an_access_error(tmp_path: Path, 
 
     assert info.value.error_name == "FILE_DELETE_FAILED"
     assert file.exists()
+
+
+def test_delete_file_force_when_the_mode_cannot_even_be_read(tmp_path: Path, monkeypatch) -> None:
+    """Nothing was changed, so there is nothing to restore."""
+    file = _file(tmp_path / "a.txt")
+    modes: list[int] = []
+    _pretend_windows(monkeypatch, modes)
+
+    def refusing_mode(value):
+        raise OSError("no mode")
+
+    monkeypatch.setattr(MODULE, "stat", SimpleNamespace(S_IMODE=refusing_mode, S_IWRITE=stat.S_IWRITE))
+    monkeypatch.setattr(Path, "unlink", _refuse)
+
+    with pytest.raises(AccessError):
+        delete_file(file, force=True)
+
+    assert modes == []

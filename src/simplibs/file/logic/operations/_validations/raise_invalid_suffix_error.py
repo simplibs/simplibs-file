@@ -1,5 +1,7 @@
 from typing import NoReturn
 from simplibs.exception import ParamError
+# Outers
+from ....exceptions import SimplibsFileError
 
 
 def raise_invalid_suffix_error(
@@ -24,7 +26,7 @@ def raise_invalid_suffix_error(
             "Start the suffix with a dot, e.g. '.bak'.",
             "Do not use '/', '\\' or null characters in it.",
         ),
-        exception=ValueError,
+        exception=(SimplibsFileError, ValueError),
     )
 
 

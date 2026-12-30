@@ -1,21 +1,14 @@
 from pathlib import Path
 from types import TracebackType
 from typing import IO, Any
-from simplibs.path import PathLike, ensure_parent_dir, normalize_path
+from simplibs.path import PathLike, normalize_path
 from simplibs.validate import validate_call
 # Outers
 from ...annotations import EncodingErrors, EncodingName, NewlineMode, WriterMode
-from .._common.validations import (
-    raise_destination_is_dir_error,
-    raise_file_access_error,
-)
-from .._common.helpers import commit_draft, create_draft, delete_draft
+from ...exceptions import SimplibsFileError
 # Inners
-from ._validations import (
-    raise_safe_writer_commit_error,
-    raise_safe_writer_draft_create_error,
-    raise_safe_writer_draft_open_error,
-)
+from ._methods import enter_writer, exit_writer, open_draft
+from ._validations import raise_safe_writer_already_active_error
 
 
 class SafeFileWriter:
@@ -40,6 +33,7 @@ class SafeFileWriter:
         "_encoding",
         "_errors",
         "_newline",
+        "_overwrite",
         "_sync",
         "_draft_path",
         "_handle",
@@ -48,7 +42,7 @@ class SafeFileWriter:
     # ----------------------------------------------------------------------
     # Constructor initialization
     # ----------------------------------------------------------------------
-    @validate_call
+    @validate_call(exception=SimplibsFileError)
     def __init__(
         self,
         target_path: PathLike,
@@ -57,7 +51,9 @@ class SafeFileWriter:
         encoding: EncodingName = "utf-8",
         errors: EncodingErrors = "strict",
         newline: NewlineMode = "\n",
+        overwrite: bool = True,
         sync: bool = False,
+        _validate_call: bool = True,
     ) -> None:
         """Prepare a writer for a target path and mode. Nothing touches the disk yet.
 
@@ -68,8 +64,13 @@ class SafeFileWriter:
             errors: Handling of unencodable characters. Ignored in binary modes.
             newline: Line ending written for every `"\\n"` (`None` for the
                 platform's own). Ignored in binary modes.
+            overwrite: If False, an existing target is never replaced: entering
+                raises, and so does the commit if the file appeared meanwhile.
+                Ignored in append modes.
             sync: If True, force the finished file to stable storage before
                 the swap completes (slower, survives a power loss).
+            _validate_call: Reserved switch of `@validate_call`. False skips the
+                validation of the arguments; trusted internal callers pass it.
         """
 
         # 1. Store the settings; the path is normalized once, here
@@ -78,6 +79,7 @@ class SafeFileWriter:
         self._encoding = encoding
         self._errors = errors
         self._newline = newline
+        self._overwrite = overwrite
         self._sync = sync
 
         # 2. No draft and no handle yet
@@ -90,28 +92,20 @@ class SafeFileWriter:
     def __enter__(self) -> IO[Any]:
         """Create the draft and open it for writing."""
 
-        # 1. Guarantee the target's folder
-        ensure_parent_dir(self._target_path)
+        # 1. A second entry would orphan the first draft
+        if self._handle is not None:
+            raise_safe_writer_already_active_error(self._target_path)
 
-        # 2. A directory at the target can never be replaced by a file
-        if self._target_path.is_dir():
-            raise_destination_is_dir_error(self._target_path, self._operation)
+        # 2. Create and open the draft
+        self._draft_path, self._handle = enter_writer(
+            self._target_path,
+            append=self._is_append,
+            exclusive=self._is_exclusive,
+            operation=self._operation,
+            open_handle=self._open_draft,
+        )
 
-        # 3. Create the draft — pre-filled with the existing content for append modes
-        try:
-            self._draft_path = create_draft(self._target_path, append=self._is_append)
-        except OSError as caught_exc:
-            raise_safe_writer_draft_create_error(self._target_path, caught_exc)
-
-        # 4. Open it; a failure removes the draft that was just created
-        try:
-            self._handle = self._open_draft()
-        except OSError as caught_exc:
-            delete_draft(self._draft_path)
-            self._draft_path = None
-            raise_safe_writer_draft_open_error(self._target_path, caught_exc)
-
-        # 5. Hand the open handle to the caller
+        # 3. Hand the open handle to the caller
         return self._handle
 
     def __exit__(
@@ -122,39 +116,23 @@ class SafeFileWriter:
     ) -> bool:
         """Commit the draft on success, discard it on any failure."""
 
-        # 1. Take the state and reset it — a writer instance is single-use
+        # 1. Take the state and reset it, so the instance can be entered again
         handle, draft_path = self._handle, self._draft_path
         self._handle, self._draft_path = None, None
 
-        # 2. Nothing to finish: `__exit__` without a matching `__enter__`, or a second `__exit__`
-        if handle is None or draft_path is None:
-            return False
+        # 2. Commit or discard; nothing to do without a matching `__enter__`
+        if handle is not None and draft_path is not None:
+            exit_writer(
+                handle,
+                draft_path,
+                self._target_path,
+                failed=exc_type is not None,
+                exclusive=self._is_exclusive,
+                sync=self._sync,
+                operation=self._operation,
+            )
 
-        # 3. Close the handle first; remember a failure (a full disk shows up here) instead of raising it
-        close_error: OSError | None = None
-        try:
-            handle.close()
-        except OSError as caught_exc:
-            close_error = caught_exc
-
-        # 4. An exception from the block wins — discard the draft, keep the original, let it propagate untouched
-        if exc_type is not None:
-            delete_draft(draft_path)
-            return False
-
-        # 5. The data never fully reached the draft — discard it and say so
-        if close_error is not None:
-            delete_draft(draft_path)
-            raise_file_access_error(self._target_path, self._operation, close_error)
-
-        # 6. Success — swap the draft in; a failed swap leaves the original untouched
-        try:
-            commit_draft(draft_path, self._target_path, sync=self._sync)
-        except OSError as caught_exc:
-            delete_draft(draft_path)
-            raise_safe_writer_commit_error(self._target_path, caught_exc)
-
-        # 7. Never suppress an exception
+        # 3. Never suppress an exception
         return False
 
     # ----------------------------------------------------------------------
@@ -162,25 +140,29 @@ class SafeFileWriter:
     # ----------------------------------------------------------------------
     @property
     def _is_append(self) -> bool:
+
+        # 1. "a" or "ab"
         return "a" in self._mode
 
     @property
+    def _is_exclusive(self) -> bool:
+
+        # 1. Appending never counts as replacing
+        return not self._overwrite and not self._is_append
+
+    @property
     def _operation(self) -> str:
+
+        # 1. The word used by the failure cards
         return "append" if self._is_append else "write"
 
-    def _open_draft(self) -> IO[Any]:
-        """Open the draft in the mode the caller asked for."""
+    def _open_draft(self, draft_path: Path) -> IO[Any]:
+        """Open the draft with the settings of this writer."""
 
-        # 1. Append drafts already hold the old content, so "a" continues after it
-        open_mode = "a" if self._is_append else "w"
-
-        # 2. Binary — no encoding, no newline handling
-        if "b" in self._mode:
-            return self._draft_path.open(open_mode + "b")
-
-        # 3. Text — encoding, error handler and line ending as requested
-        return self._draft_path.open(
-            open_mode,
+        # 1. The settings are the state; the work is in `open_draft`
+        return open_draft(
+            draft_path,
+            mode=self._mode,
             encoding=self._encoding,
             errors=self._errors,
             newline=self._newline,
@@ -195,41 +177,37 @@ The one place in the library that knows how to replace a file safely. Every
 writer (`write_bytes`, `append_bytes`, and through them all the text and JSON
 writers) goes through it unless the caller opts out with `use_draft=False`.
 
----
+## State
 
-## 1. What It Guarantees
+| Attribute      | Role                                        |
+| :------------- | :------------------------------------------ |
+| `_target_path` | The normalized file to produce.             |
+| `_mode` ...    | The settings given to the constructor.      |
+| `_draft_path`  | The draft of the active `with`, else `None`. |
+| `_handle`      | Its open handle, else `None`.               |
+
+## Behaviour Lives in Plain Functions
+`enter_writer`, `exit_writer` and `open_draft` in `_methods/` get the state as
+arguments; the class only holds it.
+
+## What It Guarantees
 * The target is replaced in one `os.replace` — a reader sees the old file or
   the new one, never half of each.
 * An exception inside the `with` block, a failed close and a failed swap all
   leave the original untouched and remove the draft.
-* Safe against a crashing PROCESS. Against a power loss only with
-  `sync=True` (see `commit_draft`).
+* The draft has a unique name, so two writers never interleave and a crash
+  leftover is never reused.
+* Safe against a crashing PROCESS. Against a power loss only with `sync=True`
+  (see `commit_draft`).
+* The permissions of a replaced file are kept (`commit_draft`).
 
-## 2. What Changed From the Old Writer
-* **Unique draft** (`create_draft`) instead of `name.draft` — two writers no
-  longer interleave, a crash leftover is never reused.
-* **No leak when opening fails** — the draft is deleted before the card is raised.
-* **No masked error** — the old `__exit__` closed the handle first; if the
-  close failed (full disk) the exception flew out before the draft was deleted
-  and hid the real error. Now a close failure is remembered and only reported
-  when the block itself succeeded.
-* **`mode` is a `WriterMode`** — `"x"` / `"r+"` are rejected up front.
-* **Permissions are kept** on replacement (`commit_draft`).
-* **`sync`**, **`errors`**, **`newline`** parameters.
-* A **directory at the target** is a clear `StateError` instead of an obscure
-  `PermissionError` from the swap.
+## One `with` at a Time
+`__exit__` resets the state, so a finished instance can be entered again.
+Entering an ACTIVE instance raises `StateError` — a second draft would orphan
+the first. An `__exit__` with nothing to finish does nothing and suppresses
+nothing.
 
-## 3. Single-Use
-`__exit__` resets the state; entering a used instance again simply creates a
-new draft. The instance is meant for one `with` statement. An `__exit__` with
-nothing to finish (called without `__enter__`, or a second time) does nothing
-and suppresses nothing — it never reaches the commit with an empty draft.
-
-## 4. Text Mode and BOM
-In text append mode Python's own `TextIOWrapper` knows the draft already has
-content and does not write a second BOM for `utf-8-sig`/`utf-16`.
-
-## 5. Symlinks
-The path is normalized (symlinks resolved), so writing through a link
-replaces the file the link points to and leaves the link in place.
+## Symlinks
+The path is normalized (symlinks resolved), so writing through a link replaces
+the file the link points to and leaves the link in place.
 """

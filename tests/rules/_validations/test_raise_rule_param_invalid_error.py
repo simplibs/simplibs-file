@@ -1,6 +1,7 @@
 import pytest
 from simplibs.exception.testing import assert_exception_function
 from simplibs.exception import ParamError
+from simplibs.file import SimplibsFileError
 from simplibs.file.rules._validations import raise_rule_param_invalid_error
 
 
@@ -33,7 +34,7 @@ def test_raise_rule_param_invalid_error_contract(
         problem=f"Invalid value {value!r} for parameter '{param_name}' of {rule_name}.",
         expected=expected_text,
         how_to_fix=f"Pass {expected_text} as '{param_name}'.",
-        exception=wrapped,
+        exception=(SimplibsFileError, wrapped),
         verbose=False,
     )
 
@@ -53,7 +54,7 @@ def test_raise_rule_param_invalid_error_default_exception(subtests) -> None:
         invalid_params=("bad",),
         exception_type=ParamError,
         error_name="RULE_PARAM_INVALID",
-        exception=ValueError,
+        exception=(SimplibsFileError, ValueError),
         verbose=False,
     )
 

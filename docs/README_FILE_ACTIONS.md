@@ -153,7 +153,7 @@ pipeline can be awaited the same way.
 **Operations** — work with the file itself
 
 * [`CopyFile`](#copyfile) · [`CopyFileFrom`](#copyfilefrom)
-* [`MoveFile`](#movefile) · [`RenameFile`](#renamefile)
+* [`MoveFile`](#movefile)
 * [`DeleteFile`](#deletefile) · [`BackupFile`](#backupfile)
 
 **Inspection** — measure a file
@@ -201,13 +201,29 @@ encoding are a `ConversionError`.
 <summary>🔍 Under the hood</summary>
 
 ```python
-ReadText = create_action(read_text, main_param="path", class_name="ReadText")
+ReadText = create_action(
+    read_text,
+    main_param="path",
+    class_name="ReadText",
+    exception=SimplibsFileError,
+)
 
-# the function it wraps, in short:
-def read_text(path, *, encoding="utf-8-sig", errors="strict") -> str:
+# the function it wraps
+@validate_call(exception=SimplibsFileError)
+def read_text(
+    path: PathLike,
+    *,
+    encoding: EncodingName = "utf-8-sig",
+    errors: EncodingErrors = "strict",
+) -> str:
+    # 1. Normalize once — the decoder needs the path for its failure card
     source = normalize_path(path)
+
+    # 2. Read the bytes, decode them in memory
     text = decode_bytes(read_bytes(source), source, encoding=encoding, errors=errors)
-    return text.replace("\r\n", "\n").replace("\r", "\n")      # "\r\n" first, or it would become two
+
+    # 3. Universal newlines — "\r\n" first, or it would become two line ends
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 ```
 
 </details>
@@ -249,13 +265,33 @@ huge files use the `iter_lines` function directly (a generator has no action).
 <summary>🔍 Under the hood</summary>
 
 ```python
-ReadLines = create_action(read_lines, main_param="path", class_name="ReadLines")
+ReadLines = create_action(
+    read_lines,
+    main_param="path",
+    class_name="ReadLines",
+    exception=SimplibsFileError,
+)
 
-# the function it wraps, in short:
-source = normalize_path(path)
-text = decode_bytes(read_bytes(source), source, encoding=encoding, errors=errors)
-lines = io.StringIO(text, newline="").readlines()       # splits only on real line endings
-return lines if keep_ends else [strip_line_ending(line) for line in lines]
+# the function it wraps
+@validate_call(exception=SimplibsFileError)
+def read_lines(
+    path: PathLike,
+    *,
+    encoding: EncodingName = "utf-8-sig",
+    errors: EncodingErrors = "strict",
+    keep_ends: bool = False,
+) -> list[str]:
+    # 1. Normalize once — the decoder needs the path for its failure card
+    source = normalize_path(path)
+
+    # 2. Read the bytes, decode them in memory
+    text = decode_bytes(read_bytes(source), source, encoding=encoding, errors=errors)
+
+    # 3. Split on \n, \r\n and \r only — newline="" leaves the endings untranslated
+    lines = io.StringIO(text, newline="").readlines()
+
+    # 4. Keep or strip the original endings
+    return lines if keep_ends else [strip_line_ending(line) for line in lines]
 ```
 
 </details>
@@ -288,14 +324,26 @@ locked file or a permission problem is an `AccessError` card, not a bare `Permis
 <summary>🔍 Under the hood</summary>
 
 ```python
-ReadBytes = create_action(read_bytes, main_param="path", class_name="ReadBytes")
+ReadBytes = create_action(
+    read_bytes,
+    main_param="path",
+    class_name="ReadBytes",
+    exception=SimplibsFileError,
+)
 
-# the function it wraps, in short:
-source = resolve_source_file(path, "read")        # normalized, and a regular file
-try:
-    return source.read_bytes()
-except OSError as caught_exc:
-    raise_file_access_error(source, "read", caught_exc)
+# the function it wraps
+@validate_call(exception=SimplibsFileError)
+def read_bytes(
+    path: PathLike,
+) -> bytes:
+    # 1. Normalize and verify there is a regular file
+    source = resolve_source_file(path, "read")
+
+    # 2. Read everything; an OS refusal becomes a card
+    try:
+        return source.read_bytes()
+    except OSError as caught_exc:
+        raise_file_access_error(source, "read", caught_exc)
 ```
 
 </details>
@@ -326,22 +374,50 @@ settings = ReadJson() >> (lambda cfg: cfg["retries"])
 ```
 
 **Notes.** A syntax error is a `ConversionError` card **with line and column**; so are
-undecodable bytes and an empty file. `NaN` is accepted, as in the standard library. The
-whole document is held in memory.
+undecodable bytes, an empty file, too deep nesting and too long numbers. `NaN` / `Infinity` are
+refused unless you pass `allow_nan=True`. With `reject_duplicate_keys=True` a key written twice
+in one object is refused too. The whole document is held in memory.
 
 <details>
 <summary>🔍 Under the hood</summary>
 
 ```python
-ReadJson = create_action(read_json, main_param="path", class_name="ReadJson")
+ReadJson = create_action(
+    read_json,
+    main_param="path",
+    class_name="ReadJson",
+    exception=SimplibsFileError,
+)
 
-# the function it wraps, in short:
-source = normalize_path(path)
-text = read_text(source, encoding=encoding, errors=errors)       # BOM tolerant
-try:
-    return json.loads(text)
-except json.JSONDecodeError as caught_exc:
-    raise_json_decode_error(source, caught_exc)                  # a card with line and column
+# the function it wraps
+@validate_call(exception=SimplibsFileError)
+def read_json(
+    path: PathLike,
+    *,
+    encoding: EncodingName = "utf-8-sig",
+    errors: EncodingErrors = "strict",
+    allow_nan: bool = False,
+    reject_duplicate_keys: bool = False,
+) -> Any:
+    # 1. Normalize once — the failure card needs the path
+    source = normalize_path(path)
+
+    # 2. Read and decode (BOM-tolerant)
+    text = read_text(source, encoding=encoding, errors=errors)
+
+    # 3. Parse; a syntax error becomes a card with line and column
+    pairs_hook = partial(reject_repeated_keys, path=source) if reject_duplicate_keys else None
+    try:
+        return json.loads(
+            text,
+            parse_constant=None if allow_nan else refuse_constant,
+            object_pairs_hook=pairs_hook,
+        )
+    except SimpleException:
+        # The card of a repeated key is a ValueError too and must pass unchanged
+        raise
+    except (ValueError, RecursionError) as caught_exc:
+        raise_json_decode_error(source, caught_exc)
 ```
 
 </details>
@@ -384,19 +460,41 @@ loud("notes.txt")
 
 **Notes.** The text is encoded in memory **first**, so the old file is never truncated by a
 failing encode. `encoding="utf-8-sig"` writes the BOM at the start of the new file — which
-is what that encoding means. `overwrite=False` with a draft is a fail-fast check, not a
-guarantee against a race; the in-place mode (`use_draft=False`) is exact.
+is what that encoding means. `overwrite=False` is guaranteed in both
+modes: a draft is published exclusively, the in-place mode opens the file with `"xb"`.
 
 <details>
 <summary>🔍 Under the hood</summary>
 
 ```python
-WriteText = create_action(write_text, main_param="text", class_name="WriteText")
+WriteText = create_action(
+    write_text,
+    main_param="text",
+    class_name="WriteText",
+    exception=SimplibsFileError,
+)
 
-# the function it wraps, in short:
-target = normalize_path(path)
-data = encode_text(text, target, encoding=encoding, errors=errors, newline=newline)   # may fail — disk untouched
-return write_bytes(target, data, overwrite=overwrite, use_draft=use_draft, sync=sync)
+# the function it wraps
+@validate_call(exception=SimplibsFileError)
+def write_text(
+    path: PathLike,
+    text: str,
+    *,
+    encoding: EncodingName = "utf-8",
+    errors: EncodingErrors = "strict",
+    newline: NewlineMode = "\n",
+    overwrite: bool = True,
+    use_draft: bool = True,
+    sync: bool = False,
+) -> Path:
+    # 1. Normalize once — the encoder needs the path for its failure card
+    target = normalize_path(path)
+
+    # 2. Encode in memory; the file is untouched if this fails
+    data = encode_text(text, target, encoding=encoding, errors=errors, newline=newline)
+
+    # 3. Hand the bytes to the core writer
+    return write_bytes(target, data, overwrite=overwrite, use_draft=use_draft, sync=sync)
 ```
 
 </details>
@@ -439,14 +537,45 @@ an empty file**, even with `trailing_newline=True`. It takes a `TextCollection`,
 <summary>🔍 Under the hood</summary>
 
 ```python
-WriteLines = create_action(write_lines, main_param="lines", class_name="WriteLines")
+WriteLines = create_action(
+    write_lines,
+    main_param="lines",
+    class_name="WriteLines",
+    exception=SimplibsFileError,
+)
 
-# the function it wraps, in short:
-text = "\n".join(lines)
-if trailing_newline and lines:                   # never turn an empty collection into a lone newline
-    text += "\n"
-return write_text(path, text, encoding=encoding, errors=errors, newline=newline,
-                  overwrite=overwrite, use_draft=use_draft, sync=sync)
+# the function it wraps
+@validate_call(exception=SimplibsFileError)
+def write_lines(
+    path: PathLike,
+    lines: TextCollection,
+    *,
+    encoding: EncodingName = "utf-8",
+    errors: EncodingErrors = "strict",
+    newline: NewlineMode = "\n",
+    trailing_newline: bool = True,
+    overwrite: bool = True,
+    use_draft: bool = True,
+    sync: bool = False,
+) -> Path:
+    # 1. Join the lines with "\n" — `write_text` translates it to the chosen line ending
+    text = "\n".join(lines)
+
+    # 2. Terminate the last line, but never turn an empty collection into a lone newline
+    if trailing_newline and lines:
+        text += "\n"
+
+    # 3. Write it
+    return write_text(
+        path,
+        text,
+        encoding=encoding,
+        errors=errors,
+        newline=newline,
+        overwrite=overwrite,
+        use_draft=use_draft,
+        sync=sync,
+    )
 ```
 
 </details>
@@ -493,14 +622,46 @@ file, also with `trailing_newline=True`.
 <summary>🔍 Under the hood</summary>
 
 ```python
-WriteAggregated = create_action(write_aggregated, main_param="parts", class_name="WriteAggregated")
+WriteAggregated = create_action(
+    write_aggregated,
+    main_param="parts",
+    class_name="WriteAggregated",
+    exception=SimplibsFileError,
+)
 
-# the function it wraps, in short:
-text = separator.join(parts)
-if trailing_newline and parts:             # an empty collection stays an empty file
-    text += "\n"
-return write_text(path, text, encoding=encoding, errors=errors, newline=newline,
-                  overwrite=overwrite, use_draft=use_draft, sync=sync)
+# the function it wraps
+@validate_call(exception=SimplibsFileError)
+def write_aggregated(
+    path: PathLike,
+    parts: TextCollection,
+    *,
+    separator: str = "\n",
+    encoding: EncodingName = "utf-8",
+    errors: EncodingErrors = "strict",
+    newline: NewlineMode = "\n",
+    trailing_newline: bool = False,
+    overwrite: bool = True,
+    use_draft: bool = True,
+    sync: bool = False,
+) -> Path:
+    # 1. Join the fragments
+    text = separator.join(parts)
+
+    # 2. Optionally terminate the last one (an empty collection stays an empty file)
+    if trailing_newline and parts:
+        text += "\n"
+
+    # 3. Write it
+    return write_text(
+        path,
+        text,
+        encoding=encoding,
+        errors=errors,
+        newline=newline,
+        overwrite=overwrite,
+        use_draft=use_draft,
+        sync=sync,
+    )
 ```
 
 </details>
@@ -553,19 +714,63 @@ holds `null`).
 <summary>🔍 Under the hood</summary>
 
 ```python
-WriteJson = create_action(write_json, main_param="data", class_name="WriteJson")
+WriteJson = create_action(
+    write_json,
+    main_param="data",
+    class_name="WriteJson",
+    exception=SimplibsFileError,
+)
 
-# the function it wraps, in short:
-target = normalize_path(path)
-try:
-    text = json.dumps(data, indent=indent, ensure_ascii=ensure_ascii, sort_keys=sort_keys,
-                      allow_nan=allow_nan, default=default)
-except (TypeError, ValueError) as caught_exc:
-    raise_json_encode_error(target, caught_exc)            # ConversionError — the disk is untouched
-if trailing_newline:
-    text += "\n"
-return write_text(target, text, encoding=encoding, newline=newline,
-                  overwrite=overwrite, use_draft=use_draft, sync=sync)
+# the function it wraps
+@validate_call(exception=SimplibsFileError)
+def write_json(
+    path: PathLike,
+    data: Any,
+    *,
+    indent: int | str | None = 2,
+    ensure_ascii: bool = False,
+    sort_keys: bool = False,
+    allow_nan: bool = False,
+    default: Callable[[Any], Any] | None = None,
+    trailing_newline: bool = True,
+    encoding: EncodingName = "utf-8",
+    errors: EncodingErrors = "strict",
+    newline: NewlineMode = "\n",
+    overwrite: bool = True,
+    use_draft: bool = True,
+    sync: bool = False,
+) -> Path:
+    # 1. Normalize once — the failure card needs the path
+    target = normalize_path(path)
+
+    # 2. Serialize in memory; the file is untouched if this fails
+    try:
+        text = json.dumps(
+            data,
+            indent=indent,
+            ensure_ascii=ensure_ascii,
+            sort_keys=sort_keys,
+            allow_nan=allow_nan,
+            default=default,
+        )
+    except (TypeError, ValueError, RecursionError) as caught_exc:
+        raise_json_encode_error(target, caught_exc)
+
+    # 3. A text file ends with a line ending
+    if trailing_newline:
+        text += "\n"
+
+    # 4. Write it
+    return write_text(
+        target,
+        text,
+        encoding=encoding,
+        errors=errors,
+        newline=newline,
+        overwrite=overwrite,
+        use_draft=use_draft,
+        sync=sync,
+    )
 ```
 
 </details>
@@ -604,17 +809,59 @@ Bytes-like data is accepted (`bytes`, `bytearray`, `memoryview`); text is not �
 <summary>🔍 Under the hood</summary>
 
 ```python
-WriteBytes = create_action(write_bytes, main_param="data", class_name="WriteBytes")
+WriteBytes = create_action(
+    write_bytes,
+    main_param="data",
+    class_name="WriteBytes",
+    exception=SimplibsFileError,
+)
 
-# the function it wraps, in short (error handling omitted):
-target = prepare_write_target(path, "write", overwrite=overwrite)     # normalize, refuse a directory, make the folder
-if use_draft:
-    with SafeFileWriter(target, mode="wb", sync=sync) as handle:      # draft-and-swap
-        handle.write(data)
+# the function it wraps
+@validate_call(exception=SimplibsFileError)
+def write_bytes(
+    path: PathLike,
+    data: bytes | bytearray | memoryview,
+    *,
+    overwrite: bool = True,
+    use_draft: bool = True,
+    sync: bool = False,
+) -> Path:
+    # 1. Normalize, refuse a directory, honour overwrite, create the folder
+    target = prepare_write_target(path, "write", overwrite=overwrite)
+
+    # A view with gaps (e.g. `view[::2]`) cannot be written directly
+    if isinstance(data, memoryview) and not data.c_contiguous:
+        data = data.tobytes()
+
+    # 2. Safe path — draft and swap
+    if use_draft:
+        try:
+            with SafeFileWriter(target, mode="wb", overwrite=overwrite, sync=sync, _validate_call=False) as handle:
+                handle.write(data)
+
+        # 2.1 A card the writer already built passes through untouched
+        except SimpleException:
+            raise
+
+        # 2.2 A raw OS failure while writing into the draft
+        except OSError as caught_exc:
+            raise_file_access_error(target, "write", caught_exc)
+        return target
+
+    # 3. Direct path — exclusive mode closes the check-then-write gap when overwriting is forbidden
+    try:
+        with target.open("wb" if overwrite else "xb") as handle:
+            handle.write(data)
+            if sync:
+                handle.flush()
+                os.fsync(handle.fileno())
+    except FileExistsError:
+        raise_destination_exists_error(target, "write")
+    except OSError as caught_exc:
+        raise_file_access_error(target, "write", caught_exc)
+
+    # 4. Return the normalized path
     return target
-with target.open("wb" if overwrite else "xb") as handle:              # "xb" closes the check-then-write gap
-    handle.write(data)
-return target
 ```
 
 </details>
@@ -656,13 +903,36 @@ file, never in the middle. The caller owns encoding consistency: appending `cp12
 <summary>🔍 Under the hood</summary>
 
 ```python
-AppendText = create_action(append_text, main_param="text", class_name="AppendText")
+AppendText = create_action(
+    append_text,
+    main_param="text",
+    class_name="AppendText",
+    exception=SimplibsFileError,
+)
 
-# the function it wraps, in short:
-target = normalize_path(path)
-data = encode_text(text, target, encoding=encoding, errors=errors, newline=newline)
-data = drop_redundant_bom(data, target, encoding)       # a BOM belongs at the start of a file
-return append_bytes(target, data, use_draft=use_draft, sync=sync)
+# the function it wraps
+@validate_call(exception=SimplibsFileError)
+def append_text(
+    path: PathLike,
+    text: str,
+    *,
+    encoding: EncodingName = "utf-8",
+    errors: EncodingErrors = "strict",
+    newline: NewlineMode = "\n",
+    use_draft: bool = False,
+    sync: bool = False,
+) -> Path:
+    # 1. Normalize once — the encoder needs the path for its failure card
+    target = normalize_path(path)
+
+    # 2. Encode in memory; the file is untouched if this fails
+    data = encode_text(text, target, encoding=encoding, errors=errors, newline=newline)
+
+    # 3. A BOM belongs at the start of a file, never in the middle
+    data = drop_redundant_bom(data, target, encoding)
+
+    # 4. Hand the bytes to the core appender
+    return append_bytes(target, data, use_draft=use_draft, sync=sync)
 ```
 
 </details>
@@ -699,17 +969,56 @@ chunks(b"\x03")                              # stream.bin: b'\x01\x02\x03'
 <summary>🔍 Under the hood</summary>
 
 ```python
-AppendBytes = create_action(append_bytes, main_param="data", class_name="AppendBytes")
+AppendBytes = create_action(
+    append_bytes,
+    main_param="data",
+    class_name="AppendBytes",
+    exception=SimplibsFileError,
+)
 
-# the function it wraps, in short (error handling omitted):
-target = prepare_write_target(path, "append")
-if use_draft:
-    with SafeFileWriter(target, mode="ab", sync=sync) as handle:    # draft starts as a copy of the old content
-        handle.write(data)
+# the function it wraps
+@validate_call(exception=SimplibsFileError)
+def append_bytes(
+    path: PathLike,
+    data: bytes | bytearray | memoryview,
+    *,
+    use_draft: bool = False,
+    sync: bool = False,
+) -> Path:
+    # 1. Normalize, refuse a directory, create the folder (appending never conflicts with an existing file)
+    target = prepare_write_target(path, "append")
+
+    # A view with gaps (e.g. `view[::2]`) cannot be written directly
+    if isinstance(data, memoryview) and not data.c_contiguous:
+        data = data.tobytes()
+
+    # 2. Safe path — the draft starts as a copy of the existing content
+    if use_draft:
+        try:
+            with SafeFileWriter(target, mode="ab", sync=sync, _validate_call=False) as handle:
+                handle.write(data)
+
+        # 2.1 A card the writer already built passes through untouched
+        except SimpleException:
+            raise
+
+        # 2.2 A raw OS failure while writing into the draft
+        except OSError as caught_exc:
+            raise_file_access_error(target, "append", caught_exc)
+        return target
+
+    # 3. Direct path — a plain append
+    try:
+        with target.open("ab") as handle:
+            handle.write(data)
+            if sync:
+                handle.flush()
+                os.fsync(handle.fileno())
+    except OSError as caught_exc:
+        raise_file_access_error(target, "append", caught_exc)
+
+    # 4. Return the normalized path
     return target
-with target.open("ab") as handle:                                   # a plain append
-    handle.write(data)
-return target
 ```
 
 </details>
@@ -760,8 +1069,12 @@ CollectFiles(include_filter=HasSuffix(".py")) >> ForEach(
 <summary>🔍 Under the hood</summary>
 
 ```python
-WriteTextTo = create_action(write_text, main_param="path", class_name="WriteTextTo")
-#                           ^ the same function as WriteText — only the main input differs
+WriteTextTo = create_action(
+    write_text,
+    main_param="path",
+    class_name="WriteTextTo",
+    exception=SimplibsFileError,
+)
 ```
 
 </details>
@@ -791,7 +1104,12 @@ ignore("project/.gitignore")                        # file: '*.pyc\n__pycache__\
 <summary>🔍 Under the hood</summary>
 
 ```python
-WriteLinesTo = create_action(write_lines, main_param="path", class_name="WriteLinesTo")
+WriteLinesTo = create_action(
+    write_lines,
+    main_param="path",
+    class_name="WriteLinesTo",
+    exception=SimplibsFileError,
+)
 ```
 
 </details>
@@ -823,7 +1141,12 @@ header("out/a.txt")                                 # file: 'head\n\nbody'
 <summary>🔍 Under the hood</summary>
 
 ```python
-WriteAggregatedTo = create_action(write_aggregated, main_param="path", class_name="WriteAggregatedTo")
+WriteAggregatedTo = create_action(
+    write_aggregated,
+    main_param="path",
+    class_name="WriteAggregatedTo",
+    exception=SimplibsFileError,
+)
 ```
 
 </details>
@@ -838,7 +1161,7 @@ Wraps [`write_json`](logic/README_FILE_WRITE.md#write_json) — writes the confi
 JSON to the path flowing in. Sibling of [`WriteJson`](#writejson).
 
 **Constructor options:** `data` (*Any*, **required**), plus `indent`, `ensure_ascii`,
-`sort_keys`, `allow_nan`, `default`, `trailing_newline`, `encoding`, `newline`, `overwrite`,
+`sort_keys`, `allow_nan`, `default`, `trailing_newline`, `encoding`, `errors`, `newline`, `overwrite`,
 `use_draft`, `sync` — as in `WriteJson` (no `errors`).
 
 **Main input:** `path` (`PathLike`). **Returns:** `Path`.
@@ -858,7 +1181,12 @@ skeleton("project/b/manifest.json")                 # the same document, written
 <summary>🔍 Under the hood</summary>
 
 ```python
-WriteJsonTo = create_action(write_json, main_param="path", class_name="WriteJsonTo")
+WriteJsonTo = create_action(
+    write_json,
+    main_param="path",
+    class_name="WriteJsonTo",
+    exception=SimplibsFileError,
+)
 ```
 
 </details>
@@ -888,7 +1216,12 @@ ForEach(blank)(["out/a.bin", "out/b.bin"])           # the same bytes to many fi
 <summary>🔍 Under the hood</summary>
 
 ```python
-WriteBytesTo = create_action(write_bytes, main_param="path", class_name="WriteBytesTo")
+WriteBytesTo = create_action(
+    write_bytes,
+    main_param="path",
+    class_name="WriteBytesTo",
+    exception=SimplibsFileError,
+)
 ```
 
 </details>
@@ -919,7 +1252,12 @@ stamp("a.py")                                       # a.py now ends with the lin
 <summary>🔍 Under the hood</summary>
 
 ```python
-AppendTextTo = create_action(append_text, main_param="path", class_name="AppendTextTo")
+AppendTextTo = create_action(
+    append_text,
+    main_param="path",
+    class_name="AppendTextTo",
+    exception=SimplibsFileError,
+)
 ```
 
 </details>
@@ -949,7 +1287,12 @@ marker("out/a.bin")                                 # a fixed marker appended to
 <summary>🔍 Under the hood</summary>
 
 ```python
-AppendBytesTo = create_action(append_bytes, main_param="path", class_name="AppendBytesTo")
+AppendBytesTo = create_action(
+    append_bytes,
+    main_param="path",
+    class_name="AppendBytesTo",
+    exception=SimplibsFileError,
+)
 ```
 
 </details>
@@ -995,15 +1338,43 @@ and destination are the same file), `StateError` (a directory occupies the desti
 <summary>🔍 Under the hood</summary>
 
 ```python
-CopyFile = create_action(copy_file, main_param="source", class_name="CopyFile")
+CopyFile = create_action(
+    copy_file,
+    main_param="source",
+    class_name="CopyFile",
+    exception=SimplibsFileError,
+)
 
-# the function it wraps, in short:
-source_path = resolve_source_file(source, "copy")                  # verified, a regular file
-destination_path = normalize_path(destination)
-prepare_destination(source_path, destination_path, "copy", overwrite=overwrite)   # same file? a directory? already there?
-ensure_parent_dir(destination_path)
-copy_atomically(source_path, destination_path, sync=sync)          # through a draft
-return destination_path
+# the function it wraps
+@validate_call(exception=SimplibsFileError)
+def copy_file(
+    source: PathLike,
+    destination: PathLike,
+    *,
+    overwrite: bool = False,
+    sync: bool = False,
+) -> Path:
+    # 1. A verified source and a normalized destination
+    source_path = resolve_source_file(source, "copy")
+    destination_path = normalize_path(destination)
+
+    # 2. Same file? a directory? already there?
+    prepare_destination(source_path, destination_path, "copy", overwrite=overwrite)
+
+    # 3. Guarantee the destination's folder
+    ensure_parent_dir(destination_path)
+
+    # 4. Copy through a draft; an OS failure becomes a card showing both paths
+    try:
+        copy_atomically(source_path, destination_path, overwrite=overwrite, sync=sync)
+    except OSError as caught_exc:
+        # 4.1 The destination appeared after the check
+        if isinstance(caught_exc, FileExistsError) and not overwrite:
+            raise_destination_exists_error(destination_path, "copy")
+        raise_file_transfer_error(source_path, destination_path, "copy", caught_exc)
+
+    # 5. The guaranteed copy
+    return destination_path
 ```
 
 </details>
@@ -1039,8 +1410,12 @@ when it is built — only its type is checked at construction.
 <summary>🔍 Under the hood</summary>
 
 ```python
-CopyFileFrom = create_action(copy_file, main_param="destination", class_name="CopyFileFrom")
-#                            ^ the same function as CopyFile — only the main input differs
+CopyFileFrom = create_action(
+    copy_file,
+    main_param="destination",
+    class_name="CopyFileFrom",
+    exception=SimplibsFileError,
+)
 ```
 
 </details>
@@ -1059,9 +1434,8 @@ flowing in to the configured `destination`, across folders **and across devices*
 * `destination` (*PathLike*, **required**): The new **file** path. Its folder is created if
   missing.
 * `overwrite` (*bool*, default `False`)
-
-There is **no** `sync` option: a same-device rename has no data to flush, and the option
-would promise more than the OS can keep.
+* `sync` (*bool*, default `False`): Flush the data and both folders. A move to another device is
+  always flushed.
 
 **Main input:** `source` (`PathLike`). **Returns:** the destination `Path`.
 
@@ -1083,54 +1457,66 @@ directory occupies the destination), `ParamError` (same file), `AlreadyExistsErr
 <summary>🔍 Under the hood</summary>
 
 ```python
-MoveFile = create_action(move_file, main_param="source", class_name="MoveFile")
+MoveFile = create_action(
+    move_file,
+    main_param="source",
+    class_name="MoveFile",
+    exception=SimplibsFileError,
+)
 
-# the function it wraps, in short (error handling omitted):
-source_path = normalize_entry_path(source)               # a symlink in the final position stays a symlink
-destination_path = normalize_entry_path(destination)
-prepare_destination(source_path, destination_path, "move", overwrite=overwrite)
-ensure_parent_dir(destination_path)
-try:
-    replace_with_retry(source_path, destination_path)    # one atomic rename (Windows locks are retried)
-except OSError as caught_exc:
-    if not is_cross_device_error(caught_exc):
-        raise_file_transfer_error(source_path, destination_path, "move", caught_exc)
-    move_across_devices(source_path, destination_path)   # copy completely, then remove the source
-return destination_path
-```
+# the function it wraps
+@validate_call(exception=SimplibsFileError)
+def move_file(
+    source: PathLike,
+    destination: PathLike,
+    *,
+    overwrite: bool = False,
+    sync: bool = False,
+) -> Path:
+    # 1. Entry semantics — a symlink in the final position stays a symlink
+    source_path = normalize_entry_path(source)
+    destination_path = normalize_entry_path(destination)
 
-</details>
+    # 2. The source must be an existing file entry
+    try:
+        exists = os.path.lexists(source_path)
+        is_file_entry = exists and (source_path.is_symlink() or source_path.is_file())
+    except OSError as caught_exc:
+        raise_file_access_error(source_path, "move", caught_exc)
+    if not exists:
+        raise_file_not_found_error(source_path, "move")
+    if not is_file_entry:
+        raise_not_a_file_error(source_path, "move")
 
-[▲ Back to top](#-table-of-contents)
+    # 3. Same file? a directory? already there?
+    prepare_destination(source_path, destination_path, "move", overwrite=overwrite)
 
----
+    # 4. Guarantee the destination's folder
+    ensure_parent_dir(destination_path)
 
-### `RenameFile`
+    # 5. One atomic rename (with `sync`, the data is flushed first)
+    try:
+        if sync and not source_path.is_symlink():
+            sync_file(source_path)
+        replace_with_retry(source_path, destination_path)
+    except OSError as caught_exc:
+        # 5.1 Anything but "different device" is a real failure
+        if not is_cross_device_error(caught_exc):
+            raise_file_transfer_error(source_path, destination_path, "move", caught_exc)
 
-Wraps [`move_file`](logic/README_FILE_OPERATIONS.md#move_file) — renames or moves the file
-flowing in; the old name of [`MoveFile`](#movefile).
+        # 5.2 Different device — copy completely, then remove the source
+        try:
+            move_across_devices(source_path, destination_path)
+        except OSError as fallback_exc:
+            raise_file_transfer_error(source_path, destination_path, "move", fallback_exc)
 
-**Constructor options:** `destination` (*PathLike*, **required**), `overwrite` (*bool*,
-default `False`) — exactly those of `MoveFile`.
+    # 5.3 A rename is durable once both folders are flushed
+    if sync:
+        sync_folder(destination_path.parent)
+        sync_folder(source_path.parent)
 
-**Main input:** `source` (`PathLike`). **Returns:** the destination `Path`.
-
-**Example usage:**
-
-```python
-RenameFile(destination="reports/final.txt")("reports/draft.txt")     # -> <cwd>/reports/final.txt
-```
-
-**Notes.** Pipelines written against `rename_file` keep reading naturally. It is a **separate
-class** over the same function (not an alias of `MoveFile`), so that logs and tracebacks say
-`RenameFile`. Behavior, errors and parameters are identical.
-
-<details>
-<summary>🔍 Under the hood</summary>
-
-```python
-RenameFile = create_action(move_file, main_param="source", class_name="RenameFile")
-#                           ^ the same function as MoveFile, a different class name
+    # 6. The new location
+    return destination_path
 ```
 
 </details>
@@ -1173,20 +1559,76 @@ asks for, and an honest "not found" otherwise.
 <summary>🔍 Under the hood</summary>
 
 ```python
-DeleteFile = create_action(delete_file, main_param="path", class_name="DeleteFile")
+DeleteFile = create_action(
+    delete_file,
+    main_param="path",
+    class_name="DeleteFile",
+    exception=SimplibsFileError,
+)
 
-# the function it wraps, in short (error handling omitted):
-entry = normalize_entry_path(path)                       # "link" means the link itself
-exists = os.path.lexists(entry)                          # a dangling symlink exists as an entry
-is_file_entry = exists and (entry.is_symlink() or entry.is_file())
-if not exists:
-    if missing_ok:
-        return entry
-    raise_file_not_found_error(entry, "delete")
-if not is_file_entry:
-    raise_not_a_file_error(entry, "delete")              # a directory is not deleted here
-entry.unlink()
-return entry
+# the function it wraps
+@validate_call(exception=SimplibsFileError)
+def delete_file(
+    path: PathLike,
+    *,
+    missing_ok: bool = False,
+    force: bool = False,
+) -> Path:
+    # 1. Entry semantics — "link" means the link itself
+    entry = normalize_entry_path(path)
+
+    # 2. Ask the disk about the ENTRY (a dangling symlink exists as an entry)
+    try:
+        exists = os.path.lexists(entry)
+        is_file_entry = exists and (entry.is_symlink() or entry.is_file())
+    except OSError as caught_exc:
+        raise_file_access_error(entry, "delete", caught_exc)
+
+    # 3. Missing
+    if not exists:
+        if missing_ok:
+            return entry
+        raise_file_not_found_error(entry, "delete")
+
+    # 4. A directory (or a special entry) is not something this function deletes
+    if not is_file_entry:
+        raise_not_a_file_error(entry, "delete")
+
+    # 5. Delete
+    try:
+        entry.unlink()
+
+    # 5.1 It vanished since the check
+    except FileNotFoundError:
+        if not missing_ok:
+            raise_file_not_found_error(entry, "delete")
+
+    # 5.2 Read-only (Windows) — with `force` clear the flag and try once more
+    except PermissionError as caught_exc:
+        # Only Windows refuses to delete because of the file's own flag; elsewhere the
+        # refusal comes from the folder, and changing the file's mode would only damage it
+        if not force or os.name != "nt" or entry.is_symlink():
+            raise_file_access_error(entry, "delete", caught_exc)
+        original_mode = None
+        try:
+            original_mode = stat.S_IMODE(entry.stat().st_mode)
+            os.chmod(entry, stat.S_IWRITE)
+            entry.unlink()
+        except OSError as retry_exc:
+            # A failed deletion leaves the file as it was
+            if original_mode is not None:
+                try:
+                    os.chmod(entry, original_mode)
+                except OSError:
+                    pass
+            raise_file_access_error(entry, "delete", retry_exc)
+
+    # 5.3 Any other OS refusal
+    except OSError as caught_exc:
+        raise_file_access_error(entry, "delete", caught_exc)
+
+    # 6. The deleted entry's path
+    return entry
 ```
 
 </details>
@@ -1228,17 +1670,53 @@ raised when the action **runs**, as is `suffix=""` together with `timestamp=Fals
 <summary>🔍 Under the hood</summary>
 
 ```python
-BackupFile = create_action(backup_file, main_param="path", class_name="BackupFile")
+BackupFile = create_action(
+    backup_file,
+    main_param="path",
+    class_name="BackupFile",
+    exception=SimplibsFileError,
+)
 
-# the function it wraps, in short (error handling omitted):
-source = resolve_source_file(path, "backup")
-name_parts = [source.stem]
-if timestamp:
-    name_parts.append(build_timestamp())
-candidate = source.with_name("_".join(name_parts) + source.suffix + suffix)    # <stem>[_<stamp>]<ext><suffix>
-backup_path = make_unique_path(candidate)                # two backups in one second never collide
-copy_atomically(source, backup_path, sync=sync)          # complete, or does not exist
-return backup_path
+# the function it wraps
+@validate_call(exception=SimplibsFileError)
+def backup_file(
+    path: PathLike,
+    *,
+    suffix: str = ".bak",
+    timestamp: bool = True,
+    sync: bool = False,
+) -> Path:
+    # 1. A malformed suffix would produce names like "report.txtbak"
+    if not is_valid_suffix(suffix):
+        raise_invalid_suffix_error(suffix, "backup")
+
+    # 2. A verified source
+    source = resolve_source_file(path, "backup")
+
+    # 3. Build the backup's name: <stem>[_<timestamp>]<extension><suffix>
+    name_parts = [source.stem]
+    if timestamp:
+        name_parts.append(build_timestamp())
+    candidate = source.with_name("_".join(name_parts) + source.suffix + suffix)
+
+    # 4. Without a stamp and a suffix the "backup" would be the source itself
+    if candidate == source:
+        raise_same_file_error(source, "backup")
+
+    # 5. Publish exclusively under the first free name; a name taken in the meantime moves on to the next
+    attempt = 0
+    while True:
+        attempt += 1
+        backup_path = make_unique_path(candidate)
+        try:
+            copy_atomically(source, backup_path, overwrite=False, sync=sync)
+        except OSError as caught_exc:
+            if isinstance(caught_exc, FileExistsError) and attempt < MAX_BACKUP_NAME_ATTEMPTS:
+                continue
+            raise_file_transfer_error(source, backup_path, "backup", caught_exc)
+
+        # 6. The finished backup
+        return backup_path
 ```
 
 </details>
@@ -1279,14 +1757,26 @@ filtering, prefer the [`SizeIs`](README_FILE_RULES.md#sizeis) rule.
 <summary>🔍 Under the hood</summary>
 
 ```python
-FileSize = create_action(file_size, main_param="path", class_name="FileSize")
+FileSize = create_action(
+    file_size,
+    main_param="path",
+    class_name="FileSize",
+    exception=SimplibsFileError,
+)
 
-# the function it wraps, in short:
-source = resolve_source_file(path, "inspect")            # normalized, a regular file
-try:
-    return source.stat().st_size                         # no content is read
-except OSError as caught_exc:
-    raise_file_access_error(source, "inspect", caught_exc)
+# the function it wraps
+@validate_call(exception=SimplibsFileError)
+def file_size(
+    path: PathLike,
+) -> int:
+    # 1. Normalize and verify there is a regular file
+    source = resolve_source_file(path, "inspect")
+
+    # 2. Ask the OS; no content is read
+    try:
+        return source.stat().st_size
+    except OSError as caught_exc:
+        raise_file_access_error(source, "inspect", caught_exc)
 ```
 
 </details>
@@ -1329,16 +1819,38 @@ file of any size. **Content only**: two identical files in different folders has
 <summary>🔍 Under the hood</summary>
 
 ```python
-FileHash = create_action(file_hash, main_param="path", class_name="FileHash")
+FileHash = create_action(
+    file_hash,
+    main_param="path",
+    class_name="FileHash",
+    exception=SimplibsFileError,
+)
 
-# the function it wraps, in short:
-source = resolve_source_file(path, "hash")
-legacy = algorithm in ("md5", "sha1")
-digest = hashlib.new(algorithm, usedforsecurity=not legacy)      # also works on FIPS-restricted systems
-with source.open("rb") as handle:
-    while chunk := handle.read(chunk_size):
-        digest.update(chunk)
-return digest.hexdigest()
+# the function it wraps
+@validate_call(exception=SimplibsFileError)
+def file_hash(
+    path: PathLike,
+    *,
+    algorithm: HashAlgorithm = "sha256",
+    chunk_size: ByteCount = 1_048_576,
+) -> str:
+    # 1. Normalize and verify there is a regular file
+    source = resolve_source_file(path, "hash")
+
+    # 2. The two legacy algorithms are marked "not for security", so they also work on FIPS-restricted systems
+    legacy = algorithm in ("md5", "sha1")
+    digest = hashlib.new(algorithm, usedforsecurity=not legacy)
+
+    # 3. Feed the file chunk by chunk
+    try:
+        with source.open("rb") as handle:
+            while chunk := handle.read(chunk_size):
+                digest.update(chunk)
+    except OSError as caught_exc:
+        raise_file_access_error(source, "hash", caught_exc)
+
+    # 4. The hex digest
+    return digest.hexdigest()
 ```
 
 </details>

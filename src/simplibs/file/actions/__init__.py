@@ -5,7 +5,6 @@ from .operations.CopyFile import CopyFile
 from .operations.CopyFileFrom import CopyFileFrom
 from .operations.DeleteFile import DeleteFile
 from .operations.MoveFile import MoveFile
-from .operations.RenameFile import RenameFile
 from .read.ReadBytes import ReadBytes
 from .read.ReadJson import ReadJson
 from .read.ReadLines import ReadLines
@@ -52,7 +51,6 @@ __all__ = [
     "CopyFile",
     "CopyFileFrom",
     "MoveFile",
-    "RenameFile",
     "DeleteFile",
     "BackupFile",
     # inspect — ask a file about itself
@@ -140,9 +138,13 @@ Like `rules/`, this package defines `__all__` (the public actions).
 | `CopyFile`          | Action | Copies input file to the configured destination.              |
 | `CopyFileFrom`      | Action | Copies configured source file to the input destination.       |
 | `MoveFile`          | Action | Moves or renames the input file to the destination.           |
-| `RenameFile`        | Action | Backward-compatible alias action wrapping `move_file`.        |
 | `DeleteFile`        | Action | Deletes the file or symlink entry flowing in.                 |
 | `BackupFile`        | Action | Creates an atomic backup copy next to the input file.         |
 | `FileSize`          | Action | Measures and returns the size of a file in bytes.             |
 | `FileHash`          | Action | Computes and returns the hash digest string of a file.        |
+| `read` | Folder | Actions that read. |
+| `write` | Folder | Actions that write; the content flows. |
+| `destinations` | Folder | Actions that write; the path flows. |
+| `operations` | Folder | Actions over files. |
+| `inspection` | Folder | Actions that ask about a file. |
 """

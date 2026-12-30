@@ -1,8 +1,9 @@
 from typing import Any
-from simplibs.path.tools import build_path_rule_exception, to_path
+from simplibs.path.shared_api import build_path_rule_exception, to_path
 from simplibs.rules import Rule
 # Outers
-from ..annotations._helpers import is_byte_count, is_text_encoding
+from ..exceptions import SimplibsFileError
+from .._commons import is_byte_count, is_text_encoding
 from ..logic.inspection import is_text_file
 # Inners
 from ._validations import raise_rule_param_invalid_error
@@ -24,7 +25,12 @@ class IsTextFile(Rule):
     # ----------------------------------------------------------------------
     # Constructor initialization
     # ----------------------------------------------------------------------
-    def __init__(self, *, sample_size: int = 8192, encoding: str = "utf-8") -> None:
+    def __init__(
+        self,
+        *,
+        sample_size: int = 8192,
+        encoding: str = "utf-8",
+    ) -> None:
 
         # 1. Parameter validation
         if not is_byte_count(sample_size):
@@ -79,6 +85,7 @@ class IsTextFile(Rule):
                 f"or its beginning is binary or not valid {self.encoding})."
             ),
             how_to_fix=f"Provide a path to a readable text file encoded in {self.encoding}.",
+            exception=(SimplibsFileError, ValueError),
         )
 
 

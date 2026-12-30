@@ -1,5 +1,6 @@
 from simplibs.actions import create_action
 # Outers
+from ...exceptions import SimplibsFileError
 from ...logic.inspection import file_hash
 
 
@@ -7,6 +8,7 @@ FileHash = create_action(
     file_hash,
     main_param="path",
     class_name="FileHash",
+    exception=SimplibsFileError,
 )
 """Action wrapping `file_hash` — hashes the content of the file flowing in."""
 

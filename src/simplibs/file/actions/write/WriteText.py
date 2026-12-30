@@ -1,5 +1,6 @@
 from simplibs.actions import create_action
 # Outers
+from ...exceptions import SimplibsFileError
 from ...logic.write import write_text
 
 
@@ -7,6 +8,7 @@ WriteText = create_action(
     write_text,
     main_param="text",
     class_name="WriteText",
+    exception=SimplibsFileError,
 )
 """Action wrapping `write_text` — writes the text flowing in to the configured `path`."""
 

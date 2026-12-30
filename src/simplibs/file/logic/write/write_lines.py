@@ -2,12 +2,13 @@ from pathlib import Path
 from simplibs.path import PathLike
 from simplibs.validate import validate_call
 # Outers
+from ...exceptions import SimplibsFileError
 from ...annotations import EncodingErrors, EncodingName, NewlineMode, TextCollection
 # Inners
 from .write_text import write_text
 
 
-@validate_call
+@validate_call(exception=SimplibsFileError)
 def write_lines(
     path: PathLike,
     lines: TextCollection,

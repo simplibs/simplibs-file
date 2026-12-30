@@ -88,10 +88,9 @@ def test_write_json_custom_object_without_default_leaves_the_existing_file_intac
     assert target.read_bytes() == b"old"
 
 
-def test_write_json_has_no_errors_parameter(tmp_path) -> None:
-    assert "errors" not in inspect.signature(WriteJson.__init__).parameters
-    with pytest.raises(TypeError):
-        WriteJson(path=tmp_path / "data.json", errors="strict")
+def test_write_json_offers_the_errors_parameter(tmp_path) -> None:
+    assert "errors" in inspect.signature(WriteJson.__init__).parameters
+    WriteJson(path=tmp_path / "data.json", errors="replace")
 
 
 @pytest.mark.parametrize("use_draft", [True, False])

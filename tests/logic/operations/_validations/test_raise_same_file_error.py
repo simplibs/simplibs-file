@@ -2,6 +2,7 @@ from pathlib import Path
 import pytest
 from simplibs.exception.testing import assert_exception_function
 from simplibs.exception import ParamError
+from simplibs.file import SimplibsFileError
 from simplibs.file.logic.operations._validations import raise_same_file_error
 
 
@@ -27,7 +28,7 @@ def test_raise_same_file_error_contract(subtests, path, operation) -> None:
             "Choose another destination path.",
             "Check whether a symlink makes two different-looking paths point to one file.",
         ),
-        exception=ValueError,
+        exception=(SimplibsFileError, ValueError),
         verbose=False,
     )
 

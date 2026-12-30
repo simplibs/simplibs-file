@@ -1,5 +1,6 @@
 from simplibs.actions import create_action
 # Outers
+from ...exceptions import SimplibsFileError
 from ...logic.write import write_aggregated
 
 
@@ -7,6 +8,7 @@ WriteAggregated = create_action(
     write_aggregated,
     main_param="parts",
     class_name="WriteAggregated",
+    exception=SimplibsFileError,
 )
 """Action wrapping `write_aggregated` — joins the text fragments flowing in and writes them to the configured `path`."""
 
