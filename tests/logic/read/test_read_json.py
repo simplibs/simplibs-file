@@ -69,16 +69,30 @@ def test_read_json_accepts_nan_when_asked(tmp_path: Path) -> None:
     assert math.isnan(read_json(file, allow_nan=True)[0])
 
 
-@pytest.mark.parametrize("data, original", [
-    (b"[" * 100_000 + b"]" * 100_000, RecursionError),
-    (b"1" * 5_000, ValueError),
-], ids=["too-deeply-nested", "too-long-number"])
-def test_read_json_reports_unconvertible_values_as_cards(tmp_path: Path, data, original) -> None:
+def test_read_json_reports_a_too_long_number_as_a_card(tmp_path: Path) -> None:
     """No bare exception escapes, and the original type still catches it."""
     with pytest.raises(ConversionError) as info:
-        read_json(_write(tmp_path / "a.json", data))
+        read_json(_write(tmp_path / "a.json", b"1" * 5_000))
 
-    assert isinstance(info.value, original)
+    assert isinstance(info.value, ValueError)
+
+
+def test_read_json_reports_a_recursion_error_as_a_card(tmp_path: Path, monkeypatch) -> None:
+    """A `RecursionError` from `json.loads` (too deep nesting) is a card too.
+
+    Simulated: from Python 3.14 the depth that raises it depends on the machine's stack size.
+    """
+    file = _write(tmp_path / "a.json", b"[]")
+
+    def too_deep(*args, **kwargs):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(json, "loads", too_deep)
+
+    with pytest.raises(ConversionError) as info:
+        read_json(file)
+
+    assert isinstance(info.value, RecursionError)
 
 
 def test_read_json_accepts_string_path(tmp_path: Path) -> None:

@@ -14,16 +14,9 @@ def _circular() -> str:
     return json.dumps(data)
 
 
-# Deeper than the recursion limit of every supported Python (3.12+ counts C recursion separately)
-_DEPTH = 100_000
-
-
 def _too_deep() -> str:
-    """Serialize a list nested far deeper than the interpreter's recursion limit."""
-    data: list = []
-    for _ in range(_DEPTH):
-        data = [data]
-    return json.dumps(data)
+    """Stand in for too deep nesting: from Python 3.14 the depth that fails depends on the machine."""
+    raise RecursionError("maximum recursion depth exceeded while encoding a JSON object")
 
 
 def _caught(factory) -> Exception:

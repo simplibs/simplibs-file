@@ -219,26 +219,22 @@ def test_write_json_serialization_failure_keeps_the_existing_file(
     assert _drafts(tmp_path) == []
 
 
-# Deeper than the recursion limit of every supported Python (3.12+ counts C recursion separately)
-_DEPTH = 100_000
-
-
-def _too_deep() -> list:
-    """A list nested far deeper than the interpreter's recursion limit."""
-    data: list = []
-    for _ in range(_DEPTH):
-        data = [data]
-    return data
-
-
 @pytest.mark.parametrize("use_draft", [True, False])
-def test_write_json_extremely_deep_nesting_is_a_card_not_a_bare_recursion_error(tmp_path: Path, use_draft) -> None:
-    """The recursion limit is reached inside `json.dumps`; the caller still gets a ConversionError."""
+def test_write_json_recursion_error_is_a_card_not_a_bare_error(tmp_path: Path, monkeypatch, use_draft) -> None:
+    """A `RecursionError` from `json.dumps` (too deep nesting) reaches the caller as a ConversionError.
+
+    Simulated: from Python 3.14 the depth that raises it depends on the machine's stack size.
+    """
     target = tmp_path / "a.json"
     target.write_text('{"old": true}', encoding="utf-8")
 
+    def too_deep(*args, **kwargs):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(json, "dumps", too_deep)
+
     with pytest.raises(ConversionError) as info:
-        write_json(target, _too_deep(), indent=None, use_draft=use_draft)
+        write_json(target, [], use_draft=use_draft)
 
     assert info.value.error_name == "FILE_JSON_ENCODE_FAILED"
     assert isinstance(info.value, RecursionError)

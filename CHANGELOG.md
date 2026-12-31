@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 * On Python 3.13+, the card for a text the `idna` codec cannot encode now gives the codec's own
   reason instead of blaming a single character
-* The test of too deep JSON nesting no longer exhausts memory on Python 3.14
+* The tests of too deep JSON nesting no longer depend on the stack size of the machine, which
+  made them fail on Python 3.14
 
 ---
 
