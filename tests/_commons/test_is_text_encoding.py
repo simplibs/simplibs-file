@@ -17,7 +17,7 @@ def test_is_text_encoding_rejects_non_text_codecs(name) -> None:
     assert is_text_encoding(name) is False
 
 
-@pytest.mark.parametrize("name", ["no-such-encoding", "utf-99", "cp0000"])
+@pytest.mark.parametrize("name", ["no-such-encoding", "utf-99"])
 def test_is_text_encoding_rejects_unknown_names(name) -> None:
     """An unknown name is a plain False, never a LookupError."""
     assert is_text_encoding(name) is False

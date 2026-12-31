@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   reason instead of blaming a single character
 * The tests of too deep JSON nesting no longer depend on the stack size of the machine, which
   made them fail on Python 3.14
+* A test no longer takes `cp0000` for an unknown encoding: Python 3.14 on Windows knows it
 
 ---
 
