@@ -94,7 +94,8 @@ def test_encode_text_translates_line_endings_before_encoding() -> None:
 
 
 def test_encode_text_turns_a_codec_without_a_position_into_a_card(tmp_path) -> None:
-    """`idna` raises on a too long label; it must not leak bare."""
+    """`idna` raises on a too long label; the card carries the codec's reason on every Python."""
     with pytest.raises(ConversionError) as caught:
         encode_text("a" * 100, tmp_path / "x", encoding="idna")
     assert isinstance(caught.value, SimplibsFileError)
+    assert "label too long" in str(caught.value.problem)

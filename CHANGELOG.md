@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.0.1] - 2026-12-31
+
+### 🐛 Fixed
+
+* On Python 3.13+, the card for a text the `idna` codec cannot encode now gives the codec's own
+  reason instead of blaming a single character
+* The test of too deep JSON nesting no longer exhausts memory on Python 3.14
+
+---
+
 ## [1.0.0] - 2026-12-30
 
 The first stable release: the public API is now covered by Semantic Versioning.

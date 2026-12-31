@@ -238,7 +238,7 @@ def test_write_json_extremely_deep_nesting_is_a_card_not_a_bare_recursion_error(
     target.write_text('{"old": true}', encoding="utf-8")
 
     with pytest.raises(ConversionError) as info:
-        write_json(target, _too_deep(), use_draft=use_draft)
+        write_json(target, _too_deep(), indent=None, use_draft=use_draft)
 
     assert info.value.error_name == "FILE_JSON_ENCODE_FAILED"
     assert isinstance(info.value, RecursionError)

@@ -18,8 +18,8 @@ def raise_encode_error(
         caught_exc: The `UnicodeError` that was caught.
     """
 
-    # 1. Name the offending character; some codecs (`idna`) report no position
-    if isinstance(caught_exc, UnicodeEncodeError):
+    # 1. Name the offending character; `idna` fails for reasons other than one character
+    if isinstance(caught_exc, UnicodeEncodeError) and caught_exc.encoding != "idna":
         character = caught_exc.object[caught_exc.start]
         detail = (
             f"Character {character!r} (U+{ord(character):04X}) at position {caught_exc.start} "
